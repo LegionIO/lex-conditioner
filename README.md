@@ -145,7 +145,7 @@ The forwarding envelope preserves task lineage, principal and tenant context, co
 | `ConsentTiers` | `evaluate(conditions:, tier: nil, **payload)` | Grants a configured tier only on acceptance; absent/unknown tier uses the first configured tier |
 | `ConflictResolver` | `resolve(conditions:, competing_conditions: nil, **payload)` | Prefers a matching primary; evaluates the secondary only after primary rejection; malformed evaluated rules fail closed |
 
-All three runners report a well-formed non-match with `success: true, valid: false`. Errors carry `success: false`. Core persists auxiliary runner invocations.
+These three runners complete their own task with `task.completed` when they return a classification, grant a tier or select a resolution. A well-formed non-match returns `success: true, valid: false, status: 'conditioner.failed'` and stops the branch. Malformed conditions return `success: false`. Core persists the result and emits the corresponding outcome.
 
 ## Configuration
 

@@ -24,7 +24,7 @@ module Legion
                           :none
                         end
             valid = selection != :none
-            status = task_status(name: valid ? :queued : :conditioner_failed)
+            status = task_status(name: valid ? :completed : :conditioner_failed)
             { success: true, valid: valid, resolution: settings.fetch(:resolutions).fetch(selection), status: status }
           rescue Legion::Extensions::Conditioner::ConfigurationError => e
             handle_exception(e, level: :error, operation: :resolve, task_id: payload[:task_id])

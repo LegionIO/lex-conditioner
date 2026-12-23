@@ -12,7 +12,8 @@ RSpec.describe Legion::Extensions::Conditioner::Runners::DomainClassifier do
   let(:conditions) { { all: [{ fact: 'allowed', operator: 'is_true' }] } }
 
   it 'classifies passing facts under the requested domain' do
-    expect(runner.classify(conditions: conditions, allowed: true, domain: 'billing')).to include(success: true, valid: true, domain: 'billing')
+    result = runner.classify(conditions: conditions, allowed: true, domain: 'billing', task_id: 1)
+    expect(result).to include(success: true, valid: true, domain: 'billing', status: 'task.completed')
   end
 
   it 'uses configured default and rejection domain labels' do

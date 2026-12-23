@@ -8,6 +8,7 @@
 - Record a valid non-match as `task.skipped` through the host's `task_update(task_id, status, results: ...)`. A malformed condition or missing route fails without dispatch. Rejected publications and persistence errors propagate for retry.
 - Send transformations through `task.subtask.transform`. Send direct work to the destination exchange with its registered route, business arguments, identity, and task lineage. Only execution at the destination can complete that task.
 - Run the condition check directly from its subscription. A successful handoff no longer produces a failed execution event for a queued task.
+- Complete successful domain classification, tier evaluation and conflict resolution with `task.completed` so the host records the terminal result and emits the correct event.
 - Report malformed conditions as configuration errors. Unexpected programming failures reach the subscription's error handler and cannot be acknowledged as normal results.
 - Evaluate competing conditions only after a primary rejection. A malformed unused alternative cannot override the primary.
 

@@ -13,11 +13,13 @@ RSpec.describe Legion::Extensions::Conditioner::Runners::ConflictResolver do
   let(:secondary) { { all: [{ fact: 'score', operator: 'greater_than', value: 20 }] } }
 
   it 'prefers primary when both alternatives match' do
-    expect(runner.resolve(conditions: primary, competing_conditions: secondary, score: 80)).to include(success: true, resolution: 'primary')
+    result = runner.resolve(conditions: primary, competing_conditions: secondary, score: 80, task_id: 3)
+    expect(result).to include(success: true, valid: true, resolution: 'primary', status: 'task.completed')
   end
 
   it 'selects a matching secondary after primary rejection' do
-    expect(runner.resolve(conditions: primary, competing_conditions: secondary, score: 30)).to include(success: true, valid: true, resolution: 'secondary')
+    result = runner.resolve(conditions: primary, competing_conditions: secondary, score: 30, task_id: 4)
+    expect(result).to include(success: true, valid: true, resolution: 'secondary', status: 'task.completed')
   end
 
   it 'reports a successful evaluation with no selection when neither alternative matches' do

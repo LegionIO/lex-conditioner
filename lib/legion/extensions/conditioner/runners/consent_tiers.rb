@@ -19,7 +19,7 @@ module Legion
             end
 
             granted_tier = (tiers.include?(tier.to_s) ? tier.to_s : tiers.first) if condition.valid?
-            status = task_status(name: condition.valid? ? :queued : :conditioner_failed)
+            status = task_status(name: condition.valid? ? :completed : :conditioner_failed)
             { success: true, valid: condition.valid?, tier: granted_tier, status: status }
           rescue Legion::Extensions::Conditioner::ConfigurationError => e
             handle_exception(e, level: :error, operation: :evaluate, task_id: payload[:task_id])
