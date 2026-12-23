@@ -1,41 +1,20 @@
 # Changelog
 
-## [0.4.0] - 2026-10-30
-
-### Breaking changes
-
-- Direct `Condition` and `Comparator` callers must use keyword arguments; there are no positional compatibility shims:
-
-  | API | Before 0.4.0 | 0.4.0 |
-  | --- | --- | --- |
-  | Construct a condition | `Condition.new(options_hash)` | `Condition.new(conditions: rules, values: payload)` |
-  | Binary comparison | `Comparator.equal?(fact, expected, values)` | `Comparator.equal?(fact: fact, value: expected, values: values)` |
-  | Unary comparison | `Comparator.nil?(fact, values)` | `Comparator.nil?(fact: fact, values: values)` |
-
-- `Condition.new` accepts only `conditions:` and `values:`; previously ignored extra options are no longer accepted. Validation and evaluation happen during construction. Handle `Legion::Extensions::Conditioner::ConfigurationError` from construction or `Client#evaluate`; unknown operators and malformed rules no longer silently pass.
-- Condition groups require exactly one `all` or `any` Array. Every rule in that group is evaluated for a consistent decision/explanation, so malformed branches cannot hide behind short-circuit evaluation. Comparator predicates now return Booleans, not the original truthy fact value.
-- The old public traversal helpers (`to_dotted_hash`, `validate_vars`, `validate_test`, `evaluate_rule`, `explain_test`, `explain_rule`) and operator-list constants (`BINARY_OPS`, `UNARY_OPS`, `UNARY_METHOD_MAP`) are removed. Use `Client#evaluate` or `Condition#valid?` and `Condition#explain`.
-- Runner rejections now return `success: false`. A failed Conditioner condition returns `task.skipped` without dispatch; a missing downstream route or malformed rule returns a failed outcome rather than apparent success. Callers must not assume a returned Hash means acceptance.
-- Rejected publication and destination persistence errors propagate. Successful forwarding does not complete the destination task. Auxiliary runners (`ConsentTiers`, `DomainClassifier`, `ConflictResolver`) return outcomes and leave invocation persistence to Core; direct calls no longer update a supplied task ID themselves.
-- Optional operator permissions use a Boolean map at `extensions.conditioner.allowed_operators`, not an Array or truthy strings. Set supported operator names to `false` to deny them.
+## [0.4.0] - 2026-12-23
 
 ### Fixed
-- Derive condition decisions and explanations from one boolean evaluation tree. Missing truthy facts fail, unknown/disabled operators and malformed rule trees raise a logged configuration error, and nested `all`/`any` groups agree with their explanations.
-- Preserve array and hash facts while resolving dotted paths and array indices; collection operators now inspect the original container.
-- Return explicit skipped/failed runner outcomes, reject missing downstream routes, and require accepted publication with `publish!`. A rejected publication remains retryable rather than becoming success.
-- Restore normal ingress and Runner execution for the Conditioner actor. Pass destination identity as stage arguments so forwarding cannot complete the target; preserve lineage, authorization context, engine/schema options and business arguments through the Transformer handoff.
-- Propagate Conditioner persistence errors without a second status write; auxiliary runners return outcomes and leave invocation persistence to Core.
-- Evaluate competing conditions only after the primary rejects, preserving primary precedence when an unused alternative is malformed.
-- Keep defaults in the root `conditioner.rb`, move `ConfigurationError` to `configuration_error.rb`, and restore fixed exchange, queue, and route names instead of configuring wire identities.
+- Keep the 0.3.5 options hash, positional comparator arguments, public condition traversal methods and operator lists. Keyword calls use the same evaluation logic. The standalone client still returns `valid` and `explanation`.
+- Evaluate every branch before dispatch. A missing truthy fact evaluates to false. Nested groups, indexed array entries, and collection facts agree with their explanations.
+- Record a valid non-match as `task.skipped` through the host's `task_update(task_id, status, results: ...)`. A malformed condition or missing route fails without dispatch. Rejected publications and persistence errors propagate for retry.
+- Send transformations through `task.subtask.transform`. Send direct work to the destination exchange with its registered route, business arguments, identity, and task lineage. Only execution at the destination can complete that task.
+- Run the condition check directly from its subscription. A successful handoff no longer produces a failed execution event for a queued task.
+- Report malformed conditions as configuration errors. Unexpected programming failures reach the subscription's error handler and cannot be acknowledged as normal results.
+- Evaluate competing conditions only after a primary rejection. A malformed unused alternative cannot override the primary.
 
 ### Changed
-- Add extension defaults for operator allowlists, consent tiers, and classification labels; use Transport-owned stable task statuses/routes and kwargs-only task updates. Operator policy stays local; publication policy belongs to Transport.
-- Read standalone operator policy from the live canonical settings tree; rely on automatic framework settings injection for runners and actors without custom namespace overrides.
-- Use real JSON, logging and settings libraries in specs; remove fail-open expectations, logging stubs and implementation-only tests.
-- Require legion-settings 1.4.5 and legion-transport 1.4.32; remove unused cache, crypt and data dependencies. Standalone evaluation does not require LegionIO or a database.
-- Update operator and stage documentation, guarded companion dependency paths and generated-artifact ignores.
-- Use the canonical `Legion::Transport::Task::Protocol` namespace without execution-schema dependencies; preserve trusted internal admission and destination stage envelopes.
-- Resolve development dependencies from existing workspace checkouts; use released Transport and retain only the coordinated Settings CI pin. Remove unnecessary Data installation and companion pins.
+- Distinguish evaluation from matching. Runners return `success: true, valid: false` for a well-formed non-match and `success: false` on errors. Core persists auxiliary runner invocations. The condition stage records rejected destination tasks.
+- Reject unknown operators, malformed groups, and invalid comparisons with `Legion::Extensions::Conditioner::ConfigurationError` during evaluation. Disable individual operators in `extensions.conditioner.allowed_operators`. Defaults for tiers, domains, and resolutions live in `default_settings`.
+- Use released `legion-settings` 1.4.5 or later and `legion-transport` 1.4.32 or later. Standalone evaluation needs no host, database, or broker.
 
 ## [0.3.5] - 2026-04-13
 

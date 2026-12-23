@@ -4,10 +4,9 @@ source 'https://rubygems.org'
 
 gemspec
 
-dependency_root = File.directory?(File.join(__dir__, '.ci-dependencies')) ? File.join(__dir__, '.ci-dependencies') : File.expand_path('../..', __dir__)
 %w[legion-settings legion-transport].each do |name|
-  path = File.join(dependency_root, name)
-  gem name, path: path if File.file?(File.join(path, "#{name}.gemspec"))
+  path = File.expand_path("../../#{name}", __dir__)
+  gem name, path: path if File.directory?(path) && File.file?(File.join(path, "#{name}.gemspec"))
 end
 
 group :test do

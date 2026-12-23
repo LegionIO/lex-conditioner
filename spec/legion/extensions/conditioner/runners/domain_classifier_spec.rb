@@ -20,7 +20,7 @@ RSpec.describe Legion::Extensions::Conditioner::Runners::DomainClassifier do
     settings[:default_domain] = 'general'
     settings[:unclassified_domain] = 'rejected'
     expect(runner.classify(conditions: conditions, allowed: true)).to include(domain: 'general')
-    expect(runner.classify(conditions: conditions, allowed: false)).to include(success: false, valid: false, domain: 'rejected')
+    expect(runner.classify(conditions: conditions, allowed: false)).to include(success: true, valid: false, status: 'conditioner.failed', domain: 'rejected')
   end
 
   it 'returns a failed Hash for malformed conditions' do

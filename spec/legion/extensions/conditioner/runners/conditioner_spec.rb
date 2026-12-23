@@ -8,34 +8,44 @@ RSpec.describe Legion::Extensions::Conditioner::Runners::Conditioner do
     Class.new do
       include Legion::Extensions::Conditioner::Runners::Conditioner
 
-      def task_update(**); end
+      def task_update(_task_id, _status, results:); end
+
+      def data_connected?
+        false
+      end
     end.new
   end
   let(:conditions) { { all: [{ fact: 'allowed', operator: 'is_true' }] } }
   let(:published) { [] }
   let(:published_routes) { [] }
+  let(:published_exchanges) { [] }
 
   before do
-    allow(Legion::Transport::Messages::SubTask).to receive(:new).and_wrap_original do |original, **options|
-      original.call(**options).tap do |message|
-        allow(message).to receive(:publish!) do
-          published << message.message
-          published_routes << message.routing_key
-          { accepted: true, status: :confirmed }
+    [Legion::Transport::Messages::SubTask, Legion::Transport::Messages::Task].each do |type|
+      allow(type).to receive(:new).and_wrap_original do |original, **options|
+        original.call(**options).tap do |message|
+          allow(message).to receive(:publish!) do
+            published << message.message
+            published_routes << message.routing_key
+            published_exchanges << message.publish_exchange_name
+            { accepted: true, status: :accepted }
+          end
         end
       end
     end
   end
 
   it 'skips rejection without constructing a downstream task' do
+    expect(runner).to receive(:task_update).with(7, 'task.skipped', results: include(valid: false)).once
     result = runner.check(conditions: conditions, task_id: 7)
-    expect(result).to include(success: false, valid: false, status: 'task.skipped', explanation: include(valid: false))
+    expect(result).to include(success: true, valid: false, status: 'task.skipped', explanation: include(valid: false))
     expect(published).to be_empty
     expect(Legion::Transport::Messages::SubTask).not_to have_received(:new)
   end
 
   it 'rejects malformed rules rather than dispatching success' do
-    result = runner.check(conditions: { all: [{ fact: 'allowed', operator: 'unknown' }] }, allowed: true)
+    expect(runner).to receive(:task_update).with(11, 'conditioner.failed', results: include(success: false)).once
+    result = runner.check(conditions: { all: [{ fact: 'allowed', operator: 'unknown' }] }, task_id: 11, allowed: true)
     expect(result).to include(success: false, status: 'conditioner.failed')
     expect(published).to be_empty
   end
@@ -49,9 +59,29 @@ RSpec.describe Legion::Extensions::Conditioner::Runners::Conditioner do
 
   it 'forwards a passing task without completing or queuing the eventual target early' do
     expect(runner).not_to receive(:task_update)
-    result = runner.check(conditions: conditions, allowed: true, function: 'run', runner_routing_key: 'example.run', task_id: 8)
+    result = runner.check(conditions: conditions, allowed: true, function: 'run', runner_routing_key: 'example.run', task_id: 8, results: { x: 3 })
     expect(result).to include(success: true, valid: true, status: 'task.queued')
-    expect(published.first).to include(task_id: 8, function: 'run')
+    expect(published.first).to include(task_id: 8, function: 'run', args: { x: 3 })
+    expect(published_routes).to eq(['example.run'])
+    expect(published_exchanges).to eq(['example'])
+  end
+
+  it 'uses the full generated exchange and explicit arguments without a database' do
+    route = 'lex.example.runners.worker.run'
+    runner.check(conditions: conditions, allowed: true, function_id: 14, function: 'run', runner_routing_key: route, args: { x: 1 }, results: { x: 2 })
+    expect(published_exchanges).to eq(['lex.example'])
+    expect(published_routes).to eq([route])
+    expect(published.first).to include(args: { x: 1 })
+  end
+
+  it 'uses Dynamic with the registered route and explicit arguments for a connected target' do
+    allow(runner).to receive(:data_connected?).and_return(true)
+    route = 'lex.example.runners.worker.run'
+    message = instance_double(Legion::Transport::Messages::Dynamic)
+    expect(Legion::Transport::Messages::Dynamic).to receive(:new).with(hash_including(function_id: 14, routing_key: route, args: { x: 1 })).and_return(message)
+    expect(message).to receive(:publish!).and_return({ accepted: true, status: :accepted })
+    result = runner.check(conditions: conditions, allowed: true, function_id: 14, runner_routing_key: route, args: { x: 1 })
+    expect(result).to include(success: true, valid: true, status: 'task.queued')
   end
 
   it 'uses canonical transform routing, queued status and metadata' do
@@ -59,6 +89,22 @@ RSpec.describe Legion::Extensions::Conditioner::Runners::Conditioner do
     expect(result).to include(success: true, status: Legion::Transport::Task::Protocol::STATUSES.fetch(:transformer_queued))
     expect(published.first).to include(transformation: '{}', correlation_id: 'stage-correlation')
     expect(published_routes).to eq([Legion::Transport::Task::Protocol::ROUTES.fetch(:transform)])
+  end
+
+  it 'routes structured templates through Transformer without dispatching the raw arguments' do
+    templates = [{ x: 1 }, [{ x: 2 }]]
+    templates.each do |template|
+      result = runner.check(conditions: conditions, allowed: true, function: 'run', transformation: template, runner_routing_key: 'example.run')
+      expect(result).to include(success: true, status: 'transformer.queued')
+    end
+    expect(published.map { |message| message[:transformation] }).to eq(templates)
+    expect(published_routes).to all(eq('task.subtask.transform'))
+  end
+
+  it 'does not skip a malformed transformation and send untransformed work' do
+    result = runner.check(conditions: conditions, allowed: true, function: 'run', transformation: 7, runner_routing_key: 'example.run')
+    expect(result).to include(success: false, status: 'conditioner.failed')
+    expect(published).to be_empty
   end
 
   it 'propagates a persistence failure without attempting another status write' do
@@ -69,9 +115,29 @@ RSpec.describe Legion::Extensions::Conditioner::Runners::Conditioner do
       .to raise_error(IOError) { |error| expect(error).to equal(failure) }
   end
 
+  it 'propagates programming errors unchanged instead of acknowledging a failed check' do
+    failure = NoMethodError.new('broken comparator')
+    allow(Legion::Extensions::Conditioner::Comparator).to receive(:true?).and_raise(failure)
+    expect(runner).not_to receive(:task_update)
+    expect { runner.check(conditions: conditions, task_id: 9, allowed: true) }
+      .to raise_error(NoMethodError) { |error| expect(error).to equal(failure) }
+    expect(published).to be_empty
+  end
+
+  it 'propagates a calling convention error during handoff' do
+    allow(runner).to receive(:send_task).and_raise(ArgumentError, 'invalid keyword')
+    expect(runner).not_to receive(:task_update)
+    expect { runner.check(conditions: conditions, task_id: 9, allowed: true) }.to raise_error(ArgumentError, 'invalid keyword')
+  end
+
+  it 'propagates a rejected status publication without trying to publish again' do
+    expect(runner).to receive(:task_update).once.and_return({ accepted: false, status: :unroutable })
+    expect { runner.check(conditions: conditions, task_id: 9, allowed: false) }.to raise_error(Legion::Transport::PublishRejected)
+  end
+
   it 'does not turn a rejected publication into a successful stage or terminal task failure' do
     rejection = Legion::Transport::PublishRejected.new(result: { accepted: false, status: :unroutable })
-    allow(Legion::Transport::Messages::SubTask).to receive(:new).and_wrap_original do |original, **options|
+    allow(Legion::Transport::Messages::Task).to receive(:new).and_wrap_original do |original, **options|
       original.call(**options).tap { |message| allow(message).to receive(:publish!).and_raise(rejection) }
     end
     expect(runner).not_to receive(:task_update)

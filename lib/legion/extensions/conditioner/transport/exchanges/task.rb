@@ -12,6 +12,8 @@ module Legion
               'task'
             end
           end
+
+          Conditioner = Legion::Extensions::Conditioner::Transport::Exchanges::Task
         end
       end
     end

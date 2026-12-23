@@ -6,7 +6,13 @@ require 'legion/settings'
 module Legion
   module Extensions
     module Conditioner
+      extend Legion::Settings::Helper
       extend Legion::Extensions::Core if Legion::Extensions.const_defined? :Core, false
+
+      autoload :Client, 'legion/extensions/conditioner/client'
+      autoload :Condition, 'legion/extensions/conditioner/helpers/condition'
+      autoload :Comparator, 'legion/extensions/conditioner/helpers/comparator'
+      autoload :ConfigurationError, 'legion/extensions/conditioner/configuration_error'
 
       def self.default_settings
         {
@@ -24,5 +30,3 @@ module Legion
 end
 
 Legion::Settings.merge_settings(:extensions, conditioner: Legion::Extensions::Conditioner.default_settings)
-
-require_relative 'conditioner/client'

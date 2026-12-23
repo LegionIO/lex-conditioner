@@ -3,7 +3,9 @@
 require 'legion/extensions/conditioner/helpers/condition'
 require 'legion/transport/task/protocol'
 require 'legion/transport'
+require 'legion/transport/messages/dynamic'
 require 'legion/transport/messages/subtask'
+require 'legion/transport/messages/task'
 
 module Legion
   module Extensions
@@ -22,35 +24,61 @@ module Legion
                 return { **dispatch, valid: true, explanation: condition.explain }
               end
 
-              outcome = { success: false, valid: false, status: task_status(name: :skipped),
+              outcome = { success: true, valid: false, status: task_status(name: :skipped),
                           task_id: payload[:task_id], explanation: condition.explain }
               log.debug "Condition rejected task_id=#{payload[:task_id]}"
-            rescue Legion::Transport::PublishRejected => e
-              handle_exception(e, task_id: payload[:task_id], handled: false)
-              raise
-            rescue StandardError => e
-              handle_exception(e, task_id: payload[:task_id])
-              status = task_status(name: e.is_a?(Legion::Extensions::Conditioner::ConfigurationError) ? :conditioner_failed : :conditioner_exception)
-              outcome = { success: false, valid: false, status: status, task_id: payload[:task_id], error: e.message }
+            rescue Legion::Extensions::Conditioner::ConfigurationError => e
+              handle_exception(e, level: :error, operation: :check, task_id: payload[:task_id])
+              outcome = { success: false, valid: false, status: task_status(name: :conditioner_failed), task_id: payload[:task_id], error: e.message }
             end
 
-            task_update(task_id: payload[:task_id], status: outcome[:status], results: outcome) if payload[:task_id]
+            if payload[:task_id]
+              update = task_update(payload[:task_id], outcome[:status], results: outcome)
+              raise Legion::Transport::PublishRejected.new(result: update) if update.is_a?(Hash) && update[:accepted] == false
+            end
+
             outcome
           end
 
           def send_task(**opts)
-            transformation = opts[:transformation]
-            transform = transformation.is_a?(String) && !transformation.strip.empty?
-            route = transform ? task_route(name: :transform) : opts[:runner_routing_key]
-            unless route.is_a?(String) && !route.strip.empty?
-              raise Legion::Extensions::Conditioner::ConfigurationError, 'Condition passed but no downstream routing key or transformation is configured'
-            end
-
             fields = Legion::Transport::Task::Protocol::METADATA_FIELDS
             envelope = opts.slice(*fields, :transformation, :results, :args, :kwargs, :function_args, :payload, :runner_id)
-            envelope[:routing_key] = route
-            publication = Legion::Transport::Messages::SubTask.new(**envelope).publish!
-            { success: true, task_id: opts[:task_id], status: task_status(name: transform ? :transformer_queued : :queued), publication: publication }
+            if transformation_present?(template: opts[:transformation])
+              message = Legion::Transport::Messages::SubTask.new(**envelope, routing_key: task_route(name: :transform))
+              status = task_status(name: :transformer_queued)
+            else
+              message = destination_task(**envelope.except(:transformation))
+              status = task_status(name: :queued)
+            end
+            { success: true, task_id: opts[:task_id], status: status, publication: message.publish! }
+          end
+
+          private
+
+          def transformation_present?(template:, **)
+            case template
+            when String then !template.strip.empty?
+            when Hash, Array then !template.empty?
+            when nil then false
+            else raise Legion::Extensions::Conditioner::ConfigurationError, 'transformation must be a String, Hash or Array'
+            end
+          end
+
+          def destination_task(**envelope)
+            envelope[:args] ||= envelope[:results] || {}
+            route = envelope[:runner_routing_key]
+            if envelope[:function_id].is_a?(Integer) && data_connected?
+              envelope[:routing_key] = route if route.is_a?(String) && !route.strip.empty?
+              Legion::Transport::Messages::Dynamic.new(**envelope)
+            else
+              function = envelope[:function]
+              unless route.is_a?(String) && !route.strip.empty? && function.is_a?(String) && !function.strip.empty?
+                raise Legion::Extensions::Conditioner::ConfigurationError, 'Condition passed but no downstream routing key and function are configured'
+              end
+
+              exchange = route.include?('.runners.') ? route.rpartition('.runners.').first : route.split('.').first
+              Legion::Transport::Messages::Task.new(**envelope, routing_key: route, exchange: exchange)
+            end
           end
         end
       end

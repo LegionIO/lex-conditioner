@@ -14,7 +14,8 @@ RSpec.describe Legion::Extensions::Conditioner::Runners::ConsentTiers do
   it 'grants a requested configured tier only for passing facts' do
     Legion::Settings[:extensions][:conditioner][:consent_tiers] = %w[read write]
     expect(runner.evaluate(conditions: conditions, role: 'admin', tier: 'write')).to include(success: true, valid: true, tier: 'write')
-    expect(runner.evaluate(conditions: conditions, role: 'guest', tier: 'write')).to include(success: false, valid: false, tier: nil)
+    expect(runner.evaluate(conditions: conditions, role: 'guest',
+                           tier: 'write')).to include(success: true, valid: false, status: 'conditioner.failed', tier: nil)
   end
 
   it 'uses the lowest configured tier when a requested tier is unavailable' do

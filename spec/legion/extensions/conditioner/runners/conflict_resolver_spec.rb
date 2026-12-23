@@ -20,8 +20,9 @@ RSpec.describe Legion::Extensions::Conditioner::Runners::ConflictResolver do
     expect(runner.resolve(conditions: primary, competing_conditions: secondary, score: 30)).to include(success: true, valid: true, resolution: 'secondary')
   end
 
-  it 'returns a failed outcome when neither alternative matches' do
-    expect(runner.resolve(conditions: primary, competing_conditions: secondary, score: 10)).to include(success: false, valid: false, resolution: 'none')
+  it 'reports a successful evaluation with no selection when neither alternative matches' do
+    expect(runner.resolve(conditions: primary, competing_conditions: secondary,
+                          score: 10)).to include(success: true, valid: false, status: 'conditioner.failed', resolution: 'none')
   end
 
   it 'applies configured outcome labels without using labels as decisions' do

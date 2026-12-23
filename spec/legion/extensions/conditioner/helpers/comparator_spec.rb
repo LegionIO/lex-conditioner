@@ -19,7 +19,35 @@ RSpec.describe Legion::Extensions::Conditioner::Comparator do
     }
   end
 
-  # ── Existing operators ────────────────────────────────────────────────────
+  describe 'positional and keyword APIs' do
+    it 'accepts the original three positional arguments for each binary predicate' do
+      expected = { 'between' => [199, 201], 'matches' => '^2' }
+      Legion::Extensions::Conditioner::Condition::BINARY_OPS.each do |name|
+        method = :"#{name}?"
+        value = expected.fetch(name, 200)
+        expect(described_class.public_send(method, 'status', value, values))
+          .to eq(described_class.public_send(method, fact: 'status', value: value, values: values))
+      end
+    end
+
+    it 'accepts the original two positional arguments for each unary predicate' do
+      Legion::Extensions::Conditioner::Condition::UNARY_OPS.each do |name|
+        method = Legion::Extensions::Conditioner::Condition::UNARY_METHOD_MAP.fetch(name) { :"#{name}?" }
+        expect(described_class.public_send(method, 'items', values))
+          .to eq(described_class.public_send(method, fact: 'items', values: values))
+      end
+    end
+
+    it 'retains implicit final hashes and the original truthy value for direct calls' do
+      expect(described_class.true?('key', 'key' => 'value')).to eq('value')
+      expect(described_class.equal?('key', false, 'key' => false)).to be(true)
+    end
+
+    it 'rejects missing arguments' do
+      expect { described_class.equal?('key', 1) }.to raise_error(ArgumentError)
+      expect { described_class.nil?(fact: 'key') }.to raise_error(ArgumentError)
+    end
+  end
 
   describe '.equal?' do
     it 'returns true when fact matches value' do

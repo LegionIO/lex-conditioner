@@ -19,9 +19,9 @@ module Legion
                                settings.fetch(:unclassified_domain)
                              end
             status = task_status(name: condition.valid? ? :queued : :conditioner_failed)
-            { success: condition.valid?, valid: condition.valid?, domain: classification, status: status }
-          rescue StandardError => e
-            handle_exception(e, task_id: payload[:task_id])
+            { success: true, valid: condition.valid?, domain: classification, status: status }
+          rescue Legion::Extensions::Conditioner::ConfigurationError => e
+            handle_exception(e, level: :error, operation: :classify, task_id: payload[:task_id])
             status = task_status(name: :conditioner_exception)
             { success: false, valid: false, status: status, error: e.message }
           end

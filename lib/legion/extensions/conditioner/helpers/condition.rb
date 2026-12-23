@@ -3,9 +3,9 @@
 require 'legion/json'
 require 'legion/json/helper'
 require 'legion/logging'
-require_relative '../../conditioner'
-require_relative '../configuration_error'
-require_relative 'comparator'
+require 'legion/extensions/conditioner'
+require 'legion/extensions/conditioner/configuration_error'
+require 'legion/extensions/conditioner/helpers/comparator'
 
 module Legion
   module Extensions
@@ -14,35 +14,38 @@ module Legion
         include Legion::Logging::Helper
         include Legion::JSON::Helper
 
-        BINARY_METHODS = %w[equal not_equal greater_than less_than greater_or_equal less_or_equal between contains
-                            starts_with ends_with matches in_set not_in_set size_equal].to_h { |name| [name, :"#{name}?"] }.freeze
-        UNARY_METHODS = {
-          'nil' => :nil?, 'not_nil' => :not_nil?, 'is_false' => :false?, 'is_true' => :true?,
+        BINARY_OPS = %w[equal not_equal greater_than less_than greater_or_equal less_or_equal between contains starts_with ends_with matches in_set not_in_set
+                        size_equal].freeze
+        UNARY_OPS = %w[nil not_nil is_false is_true is_string is_array is_integer empty not_empty].freeze
+        UNARY_METHOD_MAP = {
+          'is_false' => :false?, 'is_true' => :true?,
           'is_string' => :string?, 'is_array' => :array?, 'is_integer' => :integer?,
           'empty' => :empty?, 'not_empty' => :not_empty?
         }.freeze
-        private_constant :BINARY_METHODS, :UNARY_METHODS
 
-        def initialize(conditions:, values:)
-          raise ConfigurationError, 'values must be a Hash' unless values.is_a?(Hash)
+        def initialize(options = {}, **keywords)
+          raise Legion::Extensions::Conditioner::ConfigurationError, 'options must be a Hash' unless options.is_a?(Hash)
 
-          @values = values
-          @conditions = conditions.is_a?(String) ? json_load(conditions) : conditions
-          @operators = Legion::Settings[:extensions][:conditioner][:allowed_operators]
+          input = options.transform_keys { |key| key.to_s.to_sym }.merge(keywords)
+          @values = input[:values]
+          @conditions = input[:conditions]
+          @conditions = json_load(@conditions) if @conditions.is_a?(String)
+          validate_vars
+          @operators = Legion::Extensions::Conditioner.settings.fetch(:allowed_operators)
           unless @operators.is_a?(Hash) && @operators.all? do |name, enabled|
-                   (BINARY_METHODS.key?(name.to_s) || UNARY_METHODS.key?(name.to_s)) && [true, false].include?(enabled)
+                   (BINARY_OPS.include?(name.to_s) || UNARY_OPS.include?(name.to_s)) && [true, false].include?(enabled)
                  end
-            raise ConfigurationError, 'allowed_operators must map supported operator names to true or false'
+            raise Legion::Extensions::Conditioner::ConfigurationError, 'allowed_operators must map supported operator names to true or false'
           end
 
           @operators = @operators.transform_keys(&:to_s)
 
-          @explanation = condition_evaluate_group(conditions: @conditions)
-        rescue StandardError => e
-          handle_exception(e, handled: false)
-          raise if e.is_a?(ConfigurationError)
+          @explanation = explain_test
+        rescue Legion::JSON::ParseError, RegexpError, Legion::Extensions::Conditioner::ConfigurationError => e
+          handle_exception(e, level: :error, operation: :evaluate_condition, handled: false)
+          raise if e.is_a?(Legion::Extensions::Conditioner::ConfigurationError)
 
-          raise ConfigurationError, "Invalid condition: #{e.message}"
+          raise Legion::Extensions::Conditioner::ConfigurationError, "Invalid condition: #{e.message}"
         end
 
         def valid?
@@ -53,55 +56,108 @@ module Legion
           @explanation
         end
 
-        private
+        def to_dotted_hash(source, target = {}, namespace = nil)
+          prefix = "#{namespace}." if namespace
+          case source
+          when Hash
+            source.each do |key, value|
+              to_dotted_hash(value, target, "#{prefix}#{key}")
+            end
+          when Array
+            source.each_with_index do |value, index|
+              to_dotted_hash(value, target, "#{prefix}#{index}")
+            end
+          else
+            target[namespace] = source
+          end
+          target
+        end
 
-        def condition_evaluate_group(conditions:)
-          raise ConfigurationError, 'condition group must be a Hash' unless conditions.is_a?(Hash)
+        def validate_vars
+          raise Legion::Extensions::Conditioner::ConfigurationError, 'values must be a Hash' unless @values.is_a?(Hash)
+          raise Legion::Extensions::Conditioner::ConfigurationError, 'condition group must be a Hash' unless @conditions.is_a?(Hash)
+        end
 
-          conditions = conditions.transform_keys(&:to_sym)
+        def validate_test(conditions = @conditions)
+          explain_test(conditions).fetch(:valid)
+        end
+
+        def evaluate_rule(rule)
+          explain_rule(rule).fetch(:result)
+        end
+
+        def explain_test(conditions = @conditions)
+          raise Legion::Extensions::Conditioner::ConfigurationError, 'condition group must be a Hash' unless conditions.is_a?(Hash)
+
+          conditions = conditions.transform_keys { |key| key.to_s.to_sym }
           group = conditions.keys.first
           unless conditions.size == 1 && %i[all any].include?(group) && conditions[group].is_a?(Array)
-            raise ConfigurationError, 'condition group must contain exactly one all or any Array'
+            raise Legion::Extensions::Conditioner::ConfigurationError, 'condition group must contain exactly one all or any Array'
           end
 
-          rules = conditions[group].map { |rule| condition_evaluate_rule(rule: rule) }
+          rules = conditions[group].map { |rule| explain_rule(rule) }
           valid = group == :all ? rules.all? { |rule| rule[:result] } : rules.any? { |rule| rule[:result] }
           { valid: valid, group: group, rules: rules }
         end
 
-        def condition_evaluate_rule(rule:)
-          raise ConfigurationError, 'condition rule must be a Hash' unless rule.is_a?(Hash)
+        def explain_rule(rule)
+          raise Legion::Extensions::Conditioner::ConfigurationError, 'condition rule must be a Hash' unless rule.is_a?(Hash)
 
-          rule = rule.transform_keys(&:to_sym)
+          rule = rule.transform_keys { |key| key.to_s.to_sym }
           if rule.key?(:all) || rule.key?(:any)
-            nested = condition_evaluate_group(conditions: rule)
+            nested = explain_test(rule)
             return { group: nested[:group], rules: nested[:rules], result: nested[:valid] }
           end
 
           condition_validate_rule(rule: rule)
           actual = condition_fact_value(fact: rule[:fact])
+          condition_validate_comparison(rule: rule, actual: actual)
           arguments = { fact: rule[:fact], values: { rule[:fact] => actual } }
-          arguments[:value] = rule[:value] if BINARY_METHODS.key?(rule[:operator])
-          method = BINARY_METHODS[rule[:operator]] || UNARY_METHODS.fetch(rule[:operator])
-          result = Legion::Extensions::Conditioner::Comparator.public_send(method, **arguments)
+          arguments[:value] = rule[:value] if BINARY_OPS.include?(rule[:operator])
+          method = UNARY_METHOD_MAP.fetch(rule[:operator]) { :"#{rule[:operator]}?" }
+          comparison = Legion::Extensions::Conditioner::Comparator.public_send(method, **arguments)
+          result = ![false, nil].include?(comparison)
           explanation = { fact: rule[:fact], operator: rule[:operator], actual: actual, result: result }
           explanation[:value] = rule[:value] if rule.key?(:value)
           explanation
         end
 
-        def condition_validate_rule(rule:)
-          unless (rule.keys - %i[fact operator value]).empty? && rule[:fact].is_a?(String) && !rule[:fact].empty?
-            raise ConfigurationError, 'rule requires a nonempty fact path and only fact, operator, value keys'
-          end
-          raise ConfigurationError, "Unknown or disabled condition operator: #{rule[:operator].inspect}" unless @operators[rule[:operator]] == true
-          raise ConfigurationError, "Operator #{rule[:operator]} requires value" if BINARY_METHODS.key?(rule[:operator]) && !rule.key?(:value)
-          raise ConfigurationError, "Operator #{rule[:operator]} does not accept value" if UNARY_METHODS.key?(rule[:operator]) && rule.key?(:value)
-          return unless rule[:operator] == 'between' && (!rule[:value].is_a?(Array) || rule[:value].size != 2)
+        private
 
-          raise ConfigurationError, 'between requires a two-element value Array'
+        def condition_validate_rule(rule:, **)
+          unless (rule.keys - %i[fact operator value]).empty? && rule[:fact].is_a?(String) && !rule[:fact].empty?
+            raise Legion::Extensions::Conditioner::ConfigurationError, 'rule requires a nonempty fact path and only fact, operator, value keys'
+          end
+
+          operator = rule[:operator]
+          unless @operators[operator] == true
+            raise Legion::Extensions::Conditioner::ConfigurationError, "Unknown or disabled condition operator: #{operator.inspect}"
+          end
+          if BINARY_OPS.include?(operator) && !rule.key?(:value)
+            raise Legion::Extensions::Conditioner::ConfigurationError, "Operator #{operator} requires value"
+          end
+          if UNARY_OPS.include?(operator) && rule.key?(:value)
+            raise Legion::Extensions::Conditioner::ConfigurationError, "Operator #{operator} does not accept value"
+          end
+          if operator == 'matches' && !rule[:value].is_a?(String) && !rule[:value].is_a?(Regexp)
+            raise Legion::Extensions::Conditioner::ConfigurationError, 'matches requires a pattern'
+          end
+          return unless operator == 'between' && (!rule[:value].is_a?(Array) || rule[:value].size != 2)
+
+          raise Legion::Extensions::Conditioner::ConfigurationError, 'between requires a two-element value Array'
         end
 
-        def condition_fact_value(fact:)
+        def condition_validate_comparison(rule:, actual:, **)
+          operator = rule[:operator]
+          return unless %w[greater_than less_than greater_or_equal less_or_equal between].include?(operator)
+
+          bounds = operator == 'between' ? rule[:value] : [rule[:value]]
+          return if actual.is_a?(Comparable) && bounds.all? { |bound| !(actual <=> bound).nil? }
+
+          raise Legion::Extensions::Conditioner::ConfigurationError, "Operator #{operator} requires comparable values"
+        end
+
+        def condition_fact_value(fact:, **)
           return @values[fact] if @values.key?(fact)
 
           fact.split('.').reduce(@values) do |value, segment|

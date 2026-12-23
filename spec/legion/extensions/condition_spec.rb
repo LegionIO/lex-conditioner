@@ -5,6 +5,34 @@ require 'legion/json'
 require 'legion/extensions/conditioner/helpers/condition'
 
 RSpec.describe Legion::Extensions::Conditioner::Condition do
+  describe 'existing condition callers' do
+    let(:rule) { { fact: 'items.0.enabled', operator: 'is_true' } }
+    let(:options) { { conditions: Legion::JSON.dump({ all: [rule] }), values: { items: [{ enabled: true }] }, type: 'json' } }
+    let(:condition) { described_class.new(options) }
+
+    it 'accepts the positional options hash and metadata alongside keyword calls' do
+      expect(condition.validate_vars).to be_nil
+      expect(condition.valid?).to be(true)
+      expect(condition.explain).to eq(described_class.new(**options).explain)
+    end
+
+    it 'uses the same validated rule tree through the public traversal methods' do
+      expect(condition.validate_test).to be(true)
+      expect(condition.validate_test(any: [])).to be(false)
+      expect(condition.explain_test).to eq(condition.explain)
+      expect(condition.explain_test(any: [rule])).to include(group: :any, valid: true)
+      expect(condition.evaluate_rule(rule)).to be(true)
+      expect(condition.explain_rule(rule)).to eq(condition.explain[:rules].first)
+      expect { condition.evaluate_rule(rule.merge(operator: 'invalid')) }.to raise_error(Legion::Extensions::Conditioner::ConfigurationError)
+    end
+
+    it 'populates an existing target with dotted leaves when requested' do
+      target = { 'keep' => 3 }
+      expect(condition.to_dotted_hash(options[:values], target, 'payload')).to equal(target)
+      expect(target).to eq('keep' => 3, 'payload.items.0.enabled' => true)
+    end
+  end
+
   describe '#valid? with all conditions' do
     it 'returns true when all conditions pass' do
       cond = described_class.new(
@@ -419,6 +447,19 @@ RSpec.describe Legion::Extensions::Conditioner::Condition do
   end
 
   describe 'fail-closed evaluation' do
+    it 'identifies invalid comparisons as configuration errors' do
+      rule = { fact: 'amount', operator: 'greater_than', value: 4 }
+      [nil, 'text', []].each do |value|
+        expect { described_class.new(conditions: { all: [rule] }, values: { amount: value }) }
+          .to raise_error(Legion::Extensions::Conditioner::ConfigurationError, /comparable/)
+      end
+    end
+
+    it 'identifies malformed patterns as configuration errors' do
+      expect { described_class.new(conditions: { all: [{ fact: 'label', operator: 'matches', value: '(' }] }, values: { label: 'x' }) }
+        .to raise_error(Legion::Extensions::Conditioner::ConfigurationError)
+    end
+
     it 'rejects unknown operators even after an any branch passes' do
       expect do
         described_class.new(conditions: { any: [
