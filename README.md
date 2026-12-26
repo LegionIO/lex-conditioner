@@ -133,7 +133,7 @@ Read `valid` to determine whether the condition matched. A successful evaluation
 | Well-formed non-match | `success: true, valid: false, status: 'task.skipped'` | None |
 | Invalid rules or missing destination | `success: false, status: 'conditioner.failed'` | None |
 
-The subscription calls the condition runner directly. Only the destination runner can complete the destination task. Successful handoffs use `publish!`. A rejected delivery raises `Legion::Transport::PublishRejected` for subscription retry. A tracked non-match updates the destination through `task_update(task_id, status, results: outcome)`. Persistence errors and unexpected programming errors propagate.
+The subscription calls the condition runner directly. Only the destination runner can complete the destination task. Successful handoffs use `publish!`. A rejected delivery raises `Legion::Transport::PublishRejected` for subscription retry. A tracked non-match updates the destination through `task_update(task_id, status, results: outcome)`. When Data is connected, the direct database helper writes only the status and drops the `results:` payload; the results persist only through the `TaskUpdate` message when Data is disconnected. Persistence errors and unexpected programming errors propagate. Non-`ConfigurationError` exceptions reach the subscription's bounded retries and then dead-letter with no `task_update`; the destination row stays `conditioner.queued`, and the dead-lettered message is the only record (the 0.3.5 baseline wrote `conditioner.exception`).
 
 The forwarding envelope preserves task lineage, principal and tenant context, correlation IDs, deadlines, schema, engine options and business arguments. Nonempty string, hash and array templates go to Transformer. Direct dispatch uses `args` when supplied and otherwise forwards `results` as arguments. The destination receives no consumed `conditions`. For explicit routes such as `lex.example.runners.worker.run`, the exchange is `lex.example`.
 
@@ -145,7 +145,7 @@ The forwarding envelope preserves task lineage, principal and tenant context, co
 | `ConsentTiers` | `evaluate(conditions:, tier: nil, **payload)` | Grants a configured tier only on acceptance; absent/unknown tier uses the first configured tier |
 | `ConflictResolver` | `resolve(conditions:, competing_conditions: nil, **payload)` | Prefers a matching primary; evaluates the secondary only after primary rejection; malformed evaluated rules fail closed |
 
-These three runners complete their own task with `task.completed` when they return a classification, grant a tier or select a resolution. A well-formed non-match returns `success: true, valid: false, status: 'conditioner.failed'` and stops the branch. Malformed conditions return `success: false`. Core persists the result and emits the corresponding outcome.
+These three runners return `task.completed` when they return a classification, grant a tier or select a resolution. A well-formed non-match returns `success: true, valid: false, status: 'conditioner.failed'` and stops the branch. Malformed conditions return `success: false`. The core `Legion::Runner` derives task status only from exceptions or its `ensure` default and never reads the `status:` field the runner returns, so both match and non-match persist as `task.completed` with a completion event; the task row state matches the 0.3.5 baseline. The outcome is observable in the `valid` and `status` fields of the returned Hash, not the task row.
 
 ## Configuration
 
