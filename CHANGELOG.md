@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.4.4] - 2026-12-31
+
+### Fixed
+- Restore the public frozen `ConsentTiers::TIERS` constant from the single default tier list. Runtime tier settings remain independently configurable and continue to control evaluation.
+
 ## [0.4.3] - 2026-12-31
 
 ### Fixed

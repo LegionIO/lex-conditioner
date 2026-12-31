@@ -8,6 +8,8 @@ module Legion
     module Conditioner
       module Runners
         module ConsentTiers
+          TIERS = Legion::Extensions::Conditioner::DEFAULT_CONSENT_TIERS
+
           include Legion::Extensions::Helpers::Lex
           include Legion::Transport::Task::Protocol::Helper
 
