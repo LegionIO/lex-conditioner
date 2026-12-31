@@ -10,6 +10,8 @@ RSpec.describe Legion::Extensions::Conditioner::Runners::Conditioner do
 
       def task_update(_task_id, _status, results:); end
 
+      def generate_task_log(**); end
+
       def data_connected?
         false
       end
@@ -64,6 +66,52 @@ RSpec.describe Legion::Extensions::Conditioner::Runners::Conditioner do
     expect(published.first).to include(task_id: 8, function: 'run', args: { x: 3 })
     expect(published_routes).to eq(['example.run'])
     expect(published_exchanges).to eq(['example'])
+  end
+
+  it 'records only a bounded decision summary for requested debug on an existing task' do
+    expect(runner).not_to receive(:task_update)
+    expect(Legion::Extensions::Conditioner::Comparator).to receive(:true?).twice.and_call_original
+    [8, '8'].each do |task_id|
+      expect(runner).to receive(:generate_task_log).with(
+        task_id: 8, function: 'check', runner_class: 'Legion::Extensions::Conditioner::Runners::Conditioner',
+        valid: true, explanation: { group: :all, clauses: 1, matching_clauses: 1 }
+      ).once
+      result = runner.check(conditions: conditions, allowed: true, function: 'run', runner_routing_key: 'example.run',
+                            task_id: task_id, debug: true, results: { record: 'business data excluded from logs' })
+      expect(result).to include(valid: true, task_id: task_id, status: 'task.queued')
+    end
+    expect(published.size).to eq(2)
+  end
+
+  it 'logs a rejected decision without adding another status write or downstream task' do
+    expect(runner).to receive(:generate_task_log).with(
+      task_id: 9, function: 'check', runner_class: 'Legion::Extensions::Conditioner::Runners::Conditioner',
+      valid: false, explanation: { group: :all, clauses: 1, matching_clauses: 0 }
+    ).once
+    expect(runner).to receive(:task_update).with(9, 'task.skipped', results: include(valid: false)).once
+    expect(runner.check(conditions: conditions, task_id: 9, debug: true)).to include(valid: false, status: 'task.skipped')
+    expect(published).to be_empty
+  end
+
+  it 'does not log without opt-in and a positive native task identity' do
+    expect(runner).not_to receive(:generate_task_log)
+    [nil, false, true, 0, -1, 'bad', '8junk', 1.5].each do |task_id|
+      runner.check(conditions: conditions, allowed: true, function: 'run', runner_routing_key: 'example.run',
+                   task_id: task_id, debug: true)
+    end
+    [nil, false].each do |debug|
+      runner.check(conditions: conditions, allowed: true, function: 'run', runner_routing_key: 'example.run', task_id: 8, debug: debug)
+    end
+    runner.check(conditions: conditions, allowed: true, function: 'run', runner_routing_key: 'example.run', debug: true, args: { task_id: 8 })
+  end
+
+  it 'does not publish work or another status if requested debug logging raises' do
+    allow(runner).to receive(:generate_task_log).and_raise(IOError, 'log unavailable')
+    expect(runner).not_to receive(:task_update)
+    expect do
+      runner.check(conditions: conditions, allowed: true, function: 'run', runner_routing_key: 'example.run', task_id: 8, debug: true)
+    end.to raise_error(IOError, 'log unavailable')
+    expect(published).to be_empty
   end
 
   it 'uses the full generated exchange and explicit arguments without a database' do

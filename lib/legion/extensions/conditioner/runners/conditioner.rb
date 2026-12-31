@@ -18,6 +18,15 @@ module Legion
           def check(conditions:, **payload)
             begin
               condition = Legion::Extensions::Conditioner::Condition.new(conditions: conditions, values: payload)
+              task_id = payload[:task_id]
+              task_id = Integer(task_id, 10, exception: false) if task_id.is_a?(String) && task_id.match?(/\A\d+\z/)
+              if payload[:debug] && task_id.is_a?(Integer) && task_id.positive?
+                explanation = condition.explain
+                generate_task_log(task_id: task_id, function: 'check', runner_class: Legion::Extensions::Conditioner::Runners::Conditioner.to_s,
+                                  valid: explanation[:valid],
+                                  explanation: { group: explanation[:group], clauses: explanation[:rules].size,
+                                                 matching_clauses: explanation[:rules].count { |rule| rule[:result] } })
+              end
               if condition.valid?
                 dispatch = send_task(**payload)
                 log.debug "Condition forwarded task_id=#{payload[:task_id]} status=#{dispatch[:status]}"

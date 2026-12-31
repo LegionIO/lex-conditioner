@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.4.5] - 2026-12-31
+
+### Fixed
+- Restore opt-in native TaskLog evidence for condition decisions with a supplied positive task ID. Record only validity, group and top-level clause counts; exclude raw facts, arguments and results. Logging does not create tasks or add status updates.
+
 ## [0.4.4] - 2026-12-31
 
 ### Fixed
