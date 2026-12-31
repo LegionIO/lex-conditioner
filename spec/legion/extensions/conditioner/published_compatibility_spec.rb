@@ -95,6 +95,23 @@ RSpec.describe Legion::Extensions::Conditioner::Condition, 'published 0.3.5 outc
     expect(condition.explain[:valid]).to be(false)
   end
 
+  it 'reads successive native operator overlays at the owning receiver without a settings snapshot' do
+    condition = described_class.new(conditions: { all: [{ fact: 'enabled', operator: 'is_true' }] }, values: { enabled: true })
+    expect(condition.valid?).to be(true)
+    [false, true].each do |enabled|
+      Legion::Settings.with_overlay(extensions: { conditioner: { allowed_operators: { is_true: enabled } } }) do
+        if enabled
+          expect(condition.result).to include(valid: true)
+          expect(condition.valid?).to be(true)
+        else
+          expect { condition.result }.to raise_error(Legion::Extensions::Conditioner::ConfigurationError, /disabled/)
+          expect { condition.valid? }.to raise_error(Legion::Extensions::Conditioner::ConfigurationError, /disabled/)
+        end
+      end
+    end
+    expect(Legion::Settings[:extensions][:conditioner][:allowed_operators][:is_true]).to be(true)
+  end
+
   it 'retains leaf schema controls before invoking any predicate' do
     invalid = [
       { fact: '', operator: 'is_true' }, { fact: :enabled, operator: 'is_true' },

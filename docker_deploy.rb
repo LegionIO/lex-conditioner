@@ -1,14 +1,38 @@
 #!/usr/bin/env ruby
 # frozen_string_literal: true
 
-name = 'conditioner'
-require "./lib/legion/extensions/#{name}/version"
-version = Legion::Extensions::Conditioner::VERSION
+require 'legion/logging'
+require File.expand_path('lib/legion/extensions/conditioner/version', __dir__)
 
-puts "Building docker image for Legion v#{version}"
-system("docker build --tag legionio/lex-#{name}:v#{version} .")
-puts 'Pushing to hub.docker.com'
-system("docker push legionio/lex-#{name}:v#{version}")
-system("docker tag legionio/lex-#{name}:v#{version} legionio/lex-#{name}:latest")
-system("docker push legionio/lex-#{name}:latest")
-puts 'completed'
+module Legion
+  module Extensions
+    module Conditioner
+      module DockerRelease
+        extend Legion::Logging::Helper
+
+        def self.publish(**)
+          name = 'conditioner'
+          version = Legion::Extensions::Conditioner::VERSION
+          image = "legionio/lex-#{name}"
+
+          log.info "[conditioner][release] building version=#{version}"
+          [
+            ['docker', 'build', '--tag', "#{image}:v#{version}", __dir__],
+            ['docker', 'push', "#{image}:v#{version}"],
+            ['docker', 'tag', "#{image}:v#{version}", "#{image}:latest"],
+            ['docker', 'push', "#{image}:latest"]
+          ].each do |command|
+            log.debug "[conditioner][release] action=#{command[1]}"
+            next if system(*command)
+
+            log.error "[conditioner][release] failed action=#{command[1]}"
+            exit 1
+          end
+          log.info "[conditioner][release] published version=#{version}"
+        end
+      end
+    end
+  end
+end
+
+Legion::Extensions::Conditioner::DockerRelease.publish if $PROGRAM_NAME == __FILE__

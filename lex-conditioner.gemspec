@@ -1,12 +1,11 @@
 # frozen_string_literal: true
 
-require_relative 'lib/legion/extensions/conditioner/version'
+require File.expand_path('lib/legion/extensions/conditioner/version', __dir__)
 
 Gem::Specification.new do |spec|
   spec.name          = 'lex-conditioner'
   spec.version       = Legion::Extensions::Conditioner::VERSION
   spec.authors       = ['Esity']
-  spec.email         = ['matthewdiverson@gmail.com']
 
   spec.summary       = 'Conditional rule engine for LegionIO task chains'
   spec.description   = 'Evaluates JSON-based rules against task payloads with 18+ operators, structured explanations, and standalone client support'

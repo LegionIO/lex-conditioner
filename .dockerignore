@@ -1,0 +1,11 @@
+.git
+.bundle
+.env*
+.agents
+.codex
+.ci-dependencies
+Gemfile.lock
+*.gem
+tmp
+coverage
+.rspec_status

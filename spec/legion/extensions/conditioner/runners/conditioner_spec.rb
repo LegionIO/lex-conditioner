@@ -8,7 +8,7 @@ RSpec.describe Legion::Extensions::Conditioner::Runners::Conditioner do
     Class.new do
       include Legion::Extensions::Conditioner::Runners::Conditioner
 
-      def task_update(_task_id, _status, results:); end
+      def task_update(_task_id, _status, results:, **); end
 
       def generate_task_log(**); end
 
@@ -35,6 +35,10 @@ RSpec.describe Legion::Extensions::Conditioner::Runners::Conditioner do
         end
       end
     end
+  end
+
+  it 'keeps its registered runner surface limited to the existing operations' do
+    expect(described_class.public_instance_methods(false).sort).to eq(%i[check send_task])
   end
 
   it 'skips rejection without constructing a downstream task' do

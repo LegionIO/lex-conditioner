@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.7] - 2026-12-31
+
+### Fixed
+- Read operator controls directly through the native settings helper on every public operation, including successive overlays on an existing condition. Remove private implementation methods while keeping helpers outside the registered runner surface and retaining positional public interfaces.
+- Add bounded native decision, handoff and release logging without logging business facts or changing task status ownership. Preserve genuine publication failures.
+- Stop Docker publication after a failed command, resolve release paths independently of the working directory, and install the exact checkout version in its image. Copy only the version file into the image build instead of the full working tree.
+
 ## [0.4.6] - 2026-12-31
 
 ### Fixed

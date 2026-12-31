@@ -19,6 +19,10 @@ RSpec.describe Legion::Extensions::Conditioner::Comparator do
     }
   end
 
+  it 'does not define private class helper methods' do
+    expect(described_class.singleton_class.private_instance_methods(false)).to be_empty
+  end
+
   describe 'positional and keyword APIs' do
     it 'accepts the original three positional arguments for each binary predicate' do
       expected = { 'between' => [199, 201], 'matches' => '^2' }

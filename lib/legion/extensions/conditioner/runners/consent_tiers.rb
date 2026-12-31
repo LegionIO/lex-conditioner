@@ -21,10 +21,11 @@ module Legion
             end
 
             granted_tier = (tiers.include?(tier.to_s) ? tier.to_s : tiers.first) if condition.valid?
+            log.debug '[conditioner] evaluate decision evaluated'
             status = task_status(name: condition.valid? ? :completed : :conditioner_failed)
             { success: true, valid: condition.valid?, tier: granted_tier, status: status }
           rescue Legion::Extensions::Conditioner::ConfigurationError => e
-            handle_exception(e, level: :error, operation: :evaluate, task_id: payload[:task_id])
+            handle_exception(e, level: :warn, operation: :evaluate, task_id: payload[:task_id])
             status = task_status(name: :conditioner_exception)
             { success: false, valid: false, status: status, error: e.message }
           end

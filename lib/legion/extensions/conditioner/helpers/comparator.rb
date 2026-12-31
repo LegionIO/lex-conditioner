@@ -114,12 +114,14 @@ module Legion
 
         # Ruby folds keyword calls into one Hash here. Keep the original positional
         # predicates usable with both explicit and implicit final Hash arguments.
-        def self.comparison(*arguments)
+        def self.comparison(*arguments, **keywords)
+          arguments << keywords unless keywords.empty?
           fact, value, values = operands(arguments: arguments, keys: %i[fact value values])
           [values[fact], value]
         end
 
-        def self.fact_value(*arguments)
+        def self.fact_value(*arguments, **keywords)
+          arguments << keywords unless keywords.empty?
           fact, values = operands(arguments: arguments, keys: %i[fact values])
           values[fact]
         end
@@ -131,8 +133,6 @@ module Legion
 
           arguments.first.fetch_values(*keys) { |key| raise ArgumentError, "missing keyword: #{key}" }
         end
-
-        private_class_method :comparison, :fact_value, :operands
       end
     end
   end
