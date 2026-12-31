@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.4.2] - 2026-12-31
+
+### Fixed
+- Preserve raw leaf predicate results from the public `Condition#evaluate_rule`, including nil and truthy nonboolean values. Rule explanations and group decisions still use the same validated calculation and normalized Boolean results.
+
 ## [0.4.1] - 2026-12-31
 
 ### Changed

@@ -26,6 +26,18 @@ RSpec.describe Legion::Extensions::Conditioner::Condition do
       expect { condition.evaluate_rule(rule.merge(operator: 'invalid')) }.to raise_error(Legion::Extensions::Conditioner::ConfigurationError)
     end
 
+    it 'preserves direct truthy predicate values while group decisions remain boolean' do
+      rule = { fact: 'value', operator: 'is_true' }
+      [nil, false, true, 0, 'value'].each do |value|
+        condition = described_class.new(conditions: { any: [rule] }, values: { value: value })
+        expect(condition.evaluate_rule(rule)).to eq(value)
+        expected = ![nil, false].include?(value)
+        expect(condition.validate_test).to be(expected)
+        expect(condition.valid?).to be(expected)
+        expect(condition.explain_rule(rule)).to include(actual: value, result: expected)
+      end
+    end
+
     it 'populates an existing target with dotted leaves when requested' do
       target = { 'keep' => 3 }
       expect(condition.to_dotted_hash(options[:values], target, 'payload')).to equal(target)

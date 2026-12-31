@@ -83,7 +83,7 @@ module Legion
         end
 
         def evaluate_rule(rule)
-          explain_rule(rule).fetch(:result)
+          condition_evaluate_rule(rule: rule).fetch(:result)
         end
 
         def explain_test(conditions = @conditions)
@@ -101,6 +101,13 @@ module Legion
         end
 
         def explain_rule(rule)
+          explanation = condition_evaluate_rule(rule: rule)
+          explanation.merge(result: ![false, nil].include?(explanation[:result]))
+        end
+
+        private
+
+        def condition_evaluate_rule(rule:, **)
           raise Legion::Extensions::Conditioner::ConfigurationError, 'condition rule must be a Hash' unless rule.is_a?(Hash)
 
           rule = rule.transform_keys { |key| key.to_s.to_sym }
@@ -116,13 +123,10 @@ module Legion
           arguments[:value] = rule[:value] if BINARY_OPS.include?(rule[:operator])
           method = UNARY_METHOD_MAP.fetch(rule[:operator]) { :"#{rule[:operator]}?" }
           comparison = Legion::Extensions::Conditioner::Comparator.public_send(method, **arguments)
-          result = ![false, nil].include?(comparison)
-          explanation = { fact: rule[:fact], operator: rule[:operator], actual: actual, result: result }
+          explanation = { fact: rule[:fact], operator: rule[:operator], actual: actual, result: comparison }
           explanation[:value] = rule[:value] if rule.key?(:value)
           explanation
         end
-
-        private
 
         def condition_validate_rule(rule:, **)
           unless (rule.keys - %i[fact operator value]).empty? && rule[:fact].is_a?(String) && !rule[:fact].empty?

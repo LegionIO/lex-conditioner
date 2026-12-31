@@ -60,7 +60,7 @@ check.explain_test                                # => { valid: true, group: :al
 Legion::Extensions::Conditioner::Comparator.equal?('status', 200, values) # => true
 ```
 
-`Condition.new(**options)` and `Comparator.equal?(fact: 'status', value: 200, values: values)` use the same rules. Direct `Comparator.true?` calls retain the original fact. Decisions and explanations normalize truthiness to a boolean.
+`Condition.new(**options)` and `Comparator.equal?(fact: 'status', value: 200, values: values)` use the same rules. Direct `Comparator.true?` calls and leaf `Condition#evaluate_rule` calls retain the original fact, including `nil`, `false` and truthy nonboolean values. `validate_test`, `valid?` and explanations normalize truthiness to a Boolean through the same validated traversal. This intentionally corrects the older group traversal: a missing `is_true` fact no longer passes `all`, and a truthy nonboolean fact can match `any`. Malformed or disabled rules are rejected even in branches that older traversal would skip.
 
 ## Condition Format
 
