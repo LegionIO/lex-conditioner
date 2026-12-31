@@ -18,6 +18,14 @@ RSpec.describe Legion::Extensions::Conditioner::Client do
       end
     end
 
+    it 'normalizes symbolic facts and operators in Hash conditions' do
+      result = client.evaluate(
+        conditions: { all: [{ fact: :status, operator: :equal, value: 200 }] },
+        values:     { status: 200 }
+      )
+      expect(result).to include(valid: true, explanation: include(valid: true))
+    end
+
     context 'with failing conditions' do
       it 'returns valid: false' do
         result = client.evaluate(

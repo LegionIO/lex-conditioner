@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.4.3] - 2026-12-31
+
+### Fixed
+- Restore the standalone client's existing JSON normalization of Hash conditions, preserving symbolic fact and operator values accepted before this release.
+
 ## [0.4.2] - 2026-12-31
 
 ### Fixed

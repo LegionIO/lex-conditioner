@@ -35,6 +35,8 @@ result[:valid]       # => true
 result[:explanation] # => { valid: true, group: :all, rules: [...] }
 ```
 
+Hash conditions retain the existing JSON normalization, including symbolic fact and operator values supplied by Ruby callers.
+
 The explanation includes per-rule results with actual values:
 
 ```ruby
