@@ -8,11 +8,12 @@
 - Record a valid non-match as `task.skipped` through the host's `task_update(task_id, status, results: ...)`. A malformed condition or missing route fails without dispatch. Rejected publications and persistence errors propagate for retry.
 - Send transformations through `task.subtask.transform`. Send direct work to the destination exchange with its registered route, business arguments, identity, and task lineage. Only execution at the destination can complete that task.
 - Run the condition check directly from its subscription. A successful handoff no longer produces a failed execution event for a queued task.
-- Return `task.completed` from successful domain classification, tier evaluation and conflict resolution. The core `Legion::Runner` persists `task.completed` for both match and non-match (the task row state matches the 0.3.5 baseline) and never reads the `status:` field the runner returns; the outcome is observable in the returned Hash, not the task row.
+- Return `task.completed` from successful domain classification, tier evaluation and conflict resolution. The installed host owns persisted task status and completion events; callers can inspect `valid` and `status` in the returned Hash. Older hosts may mark a non-match completed regardless of that outcome.
 - Report malformed conditions as configuration errors. Unexpected programming failures reach the subscription's error handler and cannot be acknowledged as normal results.
 - Evaluate competing conditions only after a primary rejection. A malformed unused alternative cannot override the primary.
 
 ### Changed
+- Describe consent tiers as compatibility labels with the existing absent/unknown-label fallback; permission and label interpretation remain with the consumer.
 - Distinguish evaluation from matching. Runners return `success: true, valid: false` for a well-formed non-match and `success: false` on errors. Core persists auxiliary runner invocations. The condition stage records rejected destination tasks.
 - Reject unknown operators, malformed groups, and invalid comparisons with `Legion::Extensions::Conditioner::ConfigurationError` during evaluation. Disable individual operators in `extensions.conditioner.allowed_operators`. Defaults for tiers, domains, and resolutions live in `default_settings`.
 - Use released `legion-settings` 1.4.5 or later and `legion-transport` 1.4.32 or later. Standalone evaluation needs no host, database, or broker.
