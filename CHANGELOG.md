@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.4.1] - 2026-12-31
+
+### Changed
+- Declare the condition subscription's existing manual dispatch, task generation and relationship-check flags through the native actor DSL.
+
 ## [0.4.0] - 2026-12-23
 
 ### Fixed

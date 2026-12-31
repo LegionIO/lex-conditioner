@@ -5,20 +5,12 @@ module Legion
     module Conditioner
       module Actor
         class Conditioner < Legion::Extensions::Actors::Subscription
+          check_subtask false
+          generate_task false
+          use_runner false
+
           def runner_function
             'check'
-          end
-
-          def check_subtask?
-            false
-          end
-
-          def generate_task?
-            false
-          end
-
-          def use_runner?
-            false
           end
         end
       end
