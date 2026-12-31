@@ -39,7 +39,7 @@ RSpec.describe Legion::Extensions::Conditioner::Runners::Conditioner do
 
   it 'skips rejection without constructing a downstream task' do
     expect(runner).to receive(:task_update).with(7, 'task.skipped', results: include(valid: false)).once
-    result = runner.check(conditions: conditions, task_id: 7)
+    result = runner.check(conditions: conditions, task_id: 7, allowed: false)
     expect(result).to include(success: true, valid: false, status: 'task.skipped', explanation: include(valid: false))
     expect(published).to be_empty
     expect(Legion::Transport::Messages::SubTask).not_to have_received(:new)
@@ -74,7 +74,7 @@ RSpec.describe Legion::Extensions::Conditioner::Runners::Conditioner do
     [8, '8'].each do |task_id|
       expect(runner).to receive(:generate_task_log).with(
         task_id: 8, function: 'check', runner_class: 'Legion::Extensions::Conditioner::Runners::Conditioner',
-        valid: true, explanation: { group: :all, clauses: 1, matching_clauses: 1 }
+        valid: true, explanation: { group: :all, clauses: 1, visited_clauses: 1, matching_clauses: 1 }
       ).once
       result = runner.check(conditions: conditions, allowed: true, function: 'run', runner_routing_key: 'example.run',
                             task_id: task_id, debug: true, results: { record: 'business data excluded from logs' })
@@ -86,10 +86,10 @@ RSpec.describe Legion::Extensions::Conditioner::Runners::Conditioner do
   it 'logs a rejected decision without adding another status write or downstream task' do
     expect(runner).to receive(:generate_task_log).with(
       task_id: 9, function: 'check', runner_class: 'Legion::Extensions::Conditioner::Runners::Conditioner',
-      valid: false, explanation: { group: :all, clauses: 1, matching_clauses: 0 }
+      valid: false, explanation: { group: :all, clauses: 1, visited_clauses: 1, matching_clauses: 0 }
     ).once
     expect(runner).to receive(:task_update).with(9, 'task.skipped', results: include(valid: false)).once
-    expect(runner.check(conditions: conditions, task_id: 9, debug: true)).to include(valid: false, status: 'task.skipped')
+    expect(runner.check(conditions: conditions, task_id: 9, debug: true, allowed: false)).to include(valid: false, status: 'task.skipped')
     expect(published).to be_empty
   end
 
@@ -112,6 +112,71 @@ RSpec.describe Legion::Extensions::Conditioner::Runners::Conditioner do
       runner.check(conditions: conditions, allowed: true, function: 'run', runner_routing_key: 'example.run', task_id: 8, debug: true)
     end.to raise_error(IOError, 'log unavailable')
     expect(published).to be_empty
+  end
+
+  it 'preserves the published missing-all and scalar-any manual dispatch decisions' do
+    pass = runner.check(conditions: conditions, function: 'run', runner_routing_key: 'example.run', task_id: 17)
+    expect(pass).to include(success: true, valid: true, status: 'task.queued', task_id: 17)
+    expect(published.size).to eq(1)
+    expect(published.first).to include(task_id: 17, function: 'run')
+    expect(runner).to receive(:task_update).with(18, 'task.skipped', results: include(valid: false)).once
+    skip = runner.check(conditions: { any: [{ fact: 'enabled', operator: 'is_true' }] }, enabled: 0,
+                        function: 'run', runner_routing_key: 'example.run', task_id: 18)
+    expect(skip).to include(success: true, valid: false, status: 'task.skipped', task_id: 18)
+    expect(published.size).to eq(1)
+  end
+
+  it 'keeps manual short-circuit effects and debug receipts limited to visited rules' do
+    expect(Legion::Extensions::Conditioner::Comparator).to receive(:equal?).twice.and_call_original
+    expect(runner).to receive(:task_update).with(17, 'task.skipped', results: include(valid: false)).once
+    [[:any, true, true], [:all, false, false]].each do |group, value, verdict|
+      expect(runner).to receive(:generate_task_log).with(
+        task_id: 17, function: 'check', runner_class: 'Legion::Extensions::Conditioner::Runners::Conditioner',
+        valid: verdict, explanation: { group: group, clauses: 2, visited_clauses: 1, matching_clauses: verdict ? 1 : 0 }
+      ).once
+      result = runner.check(conditions: { group => [{ fact: 'enabled', operator: 'equal', value: true }, nil] },
+                            enabled: value, task_id: 17, parent_id: 16, master_id: 15, chain_id: 4, relationship_id: 5,
+                            function: 'run', runner_routing_key: 'example.run', args: { x: 1 }, debug: true)
+      expect(result).to include(success: true, valid: verdict, task_id: 17)
+      expect(result[:explanation]).to include(clauses: 2, visited_clauses: 1)
+      expect(result[:explanation][:rules].size).to eq(1)
+    end
+    expect(published.size).to eq(1)
+    expect(published.first).to include(task_id: 17, parent_id: 16, master_id: 15, chain_id: 4, relationship_id: 5, function: 'run', args: { x: 1 })
+  end
+
+  it 'does not publish or hide a malformed rule when the decision reaches it' do
+    expect(runner).not_to receive(:task_update)
+    expect(runner).not_to receive(:generate_task_log)
+    expect do
+      runner.check(conditions: { all: [nil] }, task_id: 17, debug: true, function: 'run', runner_routing_key: 'example.run')
+    end.to raise_error(NoMethodError)
+    expect(published).to be_empty
+  end
+
+  it 'keeps disabled or unsupported controls fail-closed even after a matching prefix' do
+    [
+      { all: [{ fact: 'allowed', operator: 'unsupported_operator' }] },
+      { any: [{ fact: 'allowed', operator: 'is_true' }, { fact: 'allowed', operator: 'unsupported_operator' }] },
+      {}, { all: [], any: [] }
+    ].each do |rules|
+      expect(runner.check(conditions: rules, allowed: true, function: 'run', runner_routing_key: 'example.run'))
+        .to include(success: false, valid: false, status: 'conditioner.failed')
+    end
+    Legion::Settings[:extensions][:conditioner][:allowed_operators][:is_true] = false
+    expect(runner.check(conditions: conditions, allowed: true, function: 'run', runner_routing_key: 'example.run'))
+      .to include(success: false, valid: false, status: 'conditioner.failed')
+    expect(published).to be_empty
+  end
+
+  it 'does not execute an engine and preserves its opaque name only for a passing handoff' do
+    rejected = runner.check(conditions: conditions, allowed: false, function: 'run', transformation: '{}', engine: 'unsupported_engine')
+    expect(rejected).to include(valid: false, status: 'task.skipped')
+    expect(published).to be_empty
+    accepted = runner.check(conditions: conditions, allowed: true, function: 'run', transformation: '{}', engine: 'unsupported_engine')
+    expect(accepted).to include(valid: true, status: 'transformer.queued')
+    expect(published.size).to eq(1)
+    expect(published.first).to include(engine: 'unsupported_engine', transformation: '{}', function: 'run')
   end
 
   it 'uses the full generated exchange and explicit arguments without a database' do

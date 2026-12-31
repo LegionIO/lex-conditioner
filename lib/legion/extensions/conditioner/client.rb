@@ -11,10 +11,7 @@ module Legion
         def evaluate(conditions:, values:, **)
           conditions_json = conditions.is_a?(String) ? conditions : json_dump(conditions)
           condition = Legion::Extensions::Conditioner::Condition.new(conditions: conditions_json, values: values)
-          {
-            valid:       condition.valid?,
-            explanation: condition.explain
-          }
+          condition.result
         end
       end
     end

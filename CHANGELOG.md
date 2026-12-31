@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.6] - 2026-12-31
+
+### Fixed
+- Restore published 0.3.5 verdicts for supported rules: `all` rejects only literal false, `any` accepts only literal true, and fact lookup retains dotted leaves. Raw public rule results and full diagnostic results retain their historical distinction.
+- Share one lazy evaluator across decision and diagnostic views, reuse predicate results within a single operation while preserving independent explicit public calls, and preserve genuine errors when a requested view reaches malformed input. The standalone client still requests the full explanation; manual handoff receipts and debug summaries do not force unvisited branches.
+- Retain schema, invalid-root and disabled/unsupported-operator rejections, including unvisited Hash branches. These explicit controls remain intentional differences from permissive 0.3.5 invalid-input behavior.
+- Preserve current native task identity, transport handoffs and error visibility. Decision receipts now identify visited clause counts; no new evaluator modes, caller rewrites or auxiliary task updates are introduced.
+
 ## [0.4.5] - 2026-12-31
 
 ### Fixed

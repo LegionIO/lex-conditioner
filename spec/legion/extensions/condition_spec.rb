@@ -26,15 +26,15 @@ RSpec.describe Legion::Extensions::Conditioner::Condition do
       expect { condition.evaluate_rule(rule.merge(operator: 'invalid')) }.to raise_error(Legion::Extensions::Conditioner::ConfigurationError)
     end
 
-    it 'preserves direct truthy predicate values while group decisions remain boolean' do
+    it 'preserves raw predicate values while any requires a literal true' do
       rule = { fact: 'value', operator: 'is_true' }
       [nil, false, true, 0, 'value'].each do |value|
         condition = described_class.new(conditions: { any: [rule] }, values: { value: value })
         expect(condition.evaluate_rule(rule)).to eq(value)
-        expected = ![nil, false].include?(value)
+        expected = value == true
         expect(condition.validate_test).to be(expected)
         expect(condition.valid?).to be(expected)
-        expect(condition.explain_rule(rule)).to include(actual: value, result: expected)
+        expect(condition.explain_rule(rule)).to include(actual: value, result: value)
       end
     end
 
@@ -138,12 +138,13 @@ RSpec.describe Legion::Extensions::Conditioner::Condition do
       expect(cond.valid?).to eq(true)
     end
 
-    it 'preserves arrays as facts' do
+    it 'retains published dotted lookup rather than a container fact' do
       cond = described_class.new(
         conditions: Legion::JSON.dump({ all: [{ fact: 'items', operator: 'is_array' }] }),
         values:     { items: [1, 2, 3] }
       )
-      expect(cond.valid?).to eq(true)
+      expect(cond.valid?).to eq(false)
+      expect(cond.explain[:rules].first).to include(actual: nil, result: false)
     end
 
     it 'handles is_true operator' do
@@ -459,17 +460,16 @@ RSpec.describe Legion::Extensions::Conditioner::Condition do
   end
 
   describe 'fail-closed evaluation' do
-    it 'identifies invalid comparisons as configuration errors' do
+    it 'preserves the native errors of comparisons that are actually visited' do
       rule = { fact: 'amount', operator: 'greater_than', value: 4 }
-      [nil, 'text', []].each do |value|
-        expect { described_class.new(conditions: { all: [rule] }, values: { amount: value }) }
-          .to raise_error(Legion::Extensions::Conditioner::ConfigurationError, /comparable/)
+      [[nil, NoMethodError], ['text', ArgumentError], [[], NoMethodError]].each do |value, error|
+        expect { described_class.new(conditions: { all: [rule] }, values: { amount: value }).valid? }.to raise_error(error)
       end
     end
 
-    it 'identifies malformed patterns as configuration errors' do
-      expect { described_class.new(conditions: { all: [{ fact: 'label', operator: 'matches', value: '(' }] }, values: { label: 'x' }) }
-        .to raise_error(Legion::Extensions::Conditioner::ConfigurationError)
+    it 'preserves a visited malformed pattern error' do
+      expect { described_class.new(conditions: { all: [{ fact: 'label', operator: 'matches', value: '(' }] }, values: { label: 'x' }).valid? }
+        .to raise_error(RegexpError)
     end
 
     it 'rejects unknown operators even after an any branch passes' do
@@ -496,13 +496,13 @@ RSpec.describe Legion::Extensions::Conditioner::Condition do
     it 'rejects malformed JSON rather than allowing execution' do
       expect do
         described_class.new(conditions: '{invalid', values: {})
-      end.to raise_error(Legion::Extensions::Conditioner::ConfigurationError)
+      end.to raise_error(Legion::JSON::ParseError)
     end
 
-    it 'rejects malformed nested rules even after a failed all branch' do
-      expect do
-        described_class.new(conditions: { all: [{ fact: 'flag', operator: 'is_true' }, nil] }, values: { flag: false })
-      end.to raise_error(Legion::Extensions::Conditioner::ConfigurationError, /rule must be a Hash/)
+    it 'short-circuits a decision but exposes a malformed tail requested by explanation' do
+      condition = described_class.new(conditions: { all: [{ fact: 'flag', operator: 'is_true' }, nil] }, values: { flag: false })
+      expect(condition.valid?).to be(false)
+      expect { condition.explain }.to raise_error(NoMethodError)
     end
 
     it 'honors configured operator restrictions' do
@@ -527,19 +527,19 @@ RSpec.describe Legion::Extensions::Conditioner::Condition do
       end.to raise_error(Legion::Extensions::Conditioner::ConfigurationError, /true or false/)
     end
 
-    it 'reports missing truthy facts as false in all groups' do
+    it 'preserves the published all decision and raw nil diagnostic for a missing fact' do
       condition = described_class.new(conditions: { all: [{ fact: 'missing', operator: 'is_true' }] }, values: {})
-      expect(condition.valid?).to be(false)
-      expect(condition.explain).to include(valid: false, rules: [include(actual: nil, result: false)])
-    end
-
-    it 'uses Ruby truthiness consistently in any groups and explanations' do
-      condition = described_class.new(conditions: { any: [{ fact: 'value', operator: 'is_true' }] }, values: { value: 0 })
       expect(condition.valid?).to be(true)
-      expect(condition.explain).to include(valid: true, rules: [include(actual: 0, result: true)])
+      expect(condition.explain).to include(valid: false, rules: [include(actual: nil, result: nil)])
     end
 
-    it 'supports collection facts and indexed children without flattening containers' do
+    it 'preserves the published strict any decision independently of diagnostic truthiness' do
+      condition = described_class.new(conditions: { any: [{ fact: 'value', operator: 'is_true' }] }, values: { value: 0 })
+      expect(condition.valid?).to be(false)
+      expect(condition.explain).to include(valid: true, rules: [include(actual: 0, result: 0)])
+    end
+
+    it 'preserves indexed children and the published flattened container lookup' do
       condition = described_class.new(conditions: { all: [
                                         { fact: 'items', operator: 'is_array' },
                                         { fact: 'items', operator: 'size_equal', value: 2 },
@@ -547,10 +547,8 @@ RSpec.describe Legion::Extensions::Conditioner::Condition do
                                         { fact: 'options', operator: 'equal', value: {} },
                                         { fact: 'options', operator: 'empty' }
                                       ] }, values: { items: [{ active: true }, { active: false }], options: {} })
-      expect(condition.valid?).to be(true)
-      expect(condition.explain[:rules].map { |rule| rule[:actual] }).to eq(
-        [[{ active: true }, { active: false }], [{ active: true }, { active: false }], true, {}, {}]
-      )
+      expect(condition.valid?).to be(false)
+      expect(condition.explain[:rules].map { |rule| rule[:actual] }).to eq([nil, nil, true, nil, nil])
     end
 
     it 'uses empty-group boolean identities consistently' do

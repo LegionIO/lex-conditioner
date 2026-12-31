@@ -18,23 +18,26 @@ module Legion
           def check(conditions:, **payload)
             begin
               condition = Legion::Extensions::Conditioner::Condition.new(conditions: conditions, values: payload)
+              valid = condition.valid?
+              decision = condition.decision_trace
               task_id = payload[:task_id]
               task_id = Integer(task_id, 10, exception: false) if task_id.is_a?(String) && task_id.match?(/\A\d+\z/)
               if payload[:debug] && task_id.is_a?(Integer) && task_id.positive?
-                explanation = condition.explain
+                explanation = decision
                 generate_task_log(task_id: task_id, function: 'check', runner_class: Legion::Extensions::Conditioner::Runners::Conditioner.to_s,
                                   valid: explanation[:valid],
-                                  explanation: { group: explanation[:group], clauses: explanation[:rules].size,
-                                                 matching_clauses: explanation[:rules].count { |rule| rule[:result] } })
+                                  explanation: { group: explanation[:group], clauses: explanation[:clauses],
+                                                 visited_clauses: explanation[:visited_clauses],
+                                                 matching_clauses: explanation[:rules].count { |rule| rule[:result] == true } })
               end
-              if condition.valid?
+              if valid
                 dispatch = send_task(**payload)
                 log.debug "Condition forwarded task_id=#{payload[:task_id]} status=#{dispatch[:status]}"
-                return { **dispatch, valid: true, explanation: condition.explain }
+                return { **dispatch, valid: true, explanation: decision }
               end
 
               outcome = { success: true, valid: false, status: task_status(name: :skipped),
-                          task_id: payload[:task_id], explanation: condition.explain }
+                          task_id: payload[:task_id], explanation: decision }
               log.debug "Condition rejected task_id=#{payload[:task_id]}"
             rescue Legion::Extensions::Conditioner::ConfigurationError => e
               handle_exception(e, level: :error, operation: :check, task_id: payload[:task_id])
