@@ -72,12 +72,16 @@ module Legion
 
           def storage_ready?(**)
             return false unless data_connected?
-            return false if Legion::Data::Connection.fallback_active? || !Legion::Data::Models.loaded_models
+            return false if Legion::Data::Connection.fallback_active?
+            return false unless (%w[task chain relationship function runner extension] - Array(Legion::Data::Models.loaded_models)).empty?
 
             [Legion::Data::Model::Task, Legion::Data::Model::Chain, Legion::Data::Model::Relationship,
              Legion::Data::Model::Function, Legion::Data::Model::Runner, Legion::Data::Model::Extension].all? do |model|
               Legion::Data::Models.validate_shared_binding!(model: model)
             end
+          rescue ::Sequel::Error => e
+            handle_exception(e, level: :warn, operation: :validate_condition_storage, task_id: @id)
+            false
           end
 
           def task_snapshot(id:, **)
@@ -128,9 +132,15 @@ module Legion
           end
 
           def native_input?(packet:, **)
-            return false unless packet[:task_protocol_version] == Legion::Transport::Task::Protocol::VERSION
+            return false unless packet[:task_protocol_version].eql?(Legion::Transport::Task::Protocol::VERSION)
             return false if packet.keys.intersect?(EVIDENCE + %i[execution execution_token attempt_id])
             return false unless packet[:task_id] == @id && LINEAGE.all? { |key| packet[key].eql?(@original[key]) }
+
+            # A retry still describes the incoming SubTask after the saved dispatch has advanced.
+            return false if packet.key?(:type) && packet[:type] != Legion::Transport::Task::Protocol::MESSAGE_TYPES.fetch(:subtask)
+            if packet.key?(:exchange) && packet[:exchange] != Legion::Transport::Exchanges::Task.declaration(tenant_id: @original[:tenant_id])[:name]
+              return false
+            end
 
             retry_queue = Legion::Transport::TenantTopology.queue_name('task.conditioner', tenant_id: @original[:tenant_id])
             return false unless [task_route(name: :conditioner), 'task.subtask', retry_queue].include?(packet[:routing_key])

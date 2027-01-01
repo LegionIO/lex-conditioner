@@ -152,6 +152,34 @@ RSpec.describe Legion::Extensions::Conditioner::Runners::Conditioner do
       expect(sends).to be_empty
     end
 
+    it 'holds the original child while the shared models are being rebound' do
+      input = packet
+      original = child.values
+      Legion::Settings.with_overlay(data: { models: { loaded: false } }) do
+        expect(runner.check(**input)).to include(status: 'task.blocked', reason: :stage_storage_unavailable, task_id: 12)
+      end
+      models = Legion::Data::Models.loaded_models
+      allow(Legion::Data::Models).to receive(:loaded_models).and_return(models - ['relationship'], models)
+      expect(runner.check(**input)).to include(status: 'task.blocked', reason: :stage_storage_unavailable)
+      expect(child.values).to eq(original)
+      expect(sends).to be_empty
+      expect(runner.check(**input)).to include(valid: true, status: 'task.queued')
+    end
+
+    it 'rejects conflicting subtask metadata before claiming and still recognizes an original retry after forwarding' do
+      input = packet
+      original = child.values
+      [input.merge(exchange: 'other'), input.merge(type: 'transform'), input.merge(task_protocol_version: 1.0)].each do |conflict|
+        expect(runner.check(**conflict)).to include(status: 'task.blocked', reason: :stage_identity_mismatch)
+      end
+      expect(child.values).to eq(original)
+      expect(sends).to be_empty
+      original_packet = input.merge(options.slice(:type, :exchange))
+      expect(runner.check(**original_packet)).to include(valid: true, status: 'task.queued')
+      expect(runner.check(**original_packet)).to include(duplicate: true, status: 'task.queued')
+      expect(sends.size).to eq(1)
+    end
+
     it 'rejects a changed registration, delay, admission control or graph with no evaluation' do
       input = packet
       expect(Legion::Extensions::Conditioner::Condition).not_to receive(:new)

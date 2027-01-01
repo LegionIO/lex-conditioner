@@ -19,9 +19,13 @@ RSpec.describe Legion::Extensions::Conditioner::Runners::ConsentTiers do
                            tier: 'write')).to include(success: true, valid: false, status: 'conditioner.failed', tier: nil)
   end
 
-  it 'uses the lowest configured tier when a requested tier is unavailable' do
-    Legion::Settings[:extensions][:conditioner][:consent_tiers] = %w[read write]
-    expect(runner.evaluate(conditions: conditions, role: 'admin', tier: 'root')).to include(tier: 'read')
+  it 'uses the first configured label for an absent or unknown tier only after a valid match' do
+    Legion::Settings[:extensions][:conditioner][:consent_tiers] = %w[write read]
+    [{}, { tier: 'root' }].each do |options|
+      expect(runner.evaluate(conditions: conditions, role: 'admin', **options))
+        .to include(success: true, valid: true, status: 'task.completed', tier: 'write')
+    end
+    expect(runner.evaluate(conditions: { all: [{}] })).to include(success: false, valid: false, status: 'conditioner.exception')
   end
 
   it 'keeps the frozen legacy defaults independent of runtime tier settings' do

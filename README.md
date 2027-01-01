@@ -151,6 +151,8 @@ The forwarding envelope preserves task lineage, principal and tenant context, co
 
 A worker receiving a native child loads the Task by ID and compares the delivered metadata, rule and inputs with the saved dispatch. The entry binding, relationship snapshot and target revision stay in the Task payload. Neither the routing key nor an ID alone identifies bound work. A queue-name retry can carry the same original packet. Direct `send_task(**opts)` cannot claim or resume bound work.
 
+The guard requires the native protocol version. If the packet includes a type or exchange, it must identify the incoming SubTask and its tenant's task exchange, even on redelivery. Incomplete or stale shared Data bindings return `stage_storage_unavailable` before the claim.
+
 The guard checks the committed parent result and child index, original arguments, root binding, tenant, cancellation, deadlines, graph revision and registered route. Both the claim from `conditioner.queued` to `task.dispatching` and the final transition use Data's `Task.update_bound` with the original complete graph and immediate parent. This checks what the statement can see. A separate root is also rechecked before preparation. Only the winner evaluates. Delivery headers outside the verified fields cannot supply business facts.
 
 | Observation | Behavior |

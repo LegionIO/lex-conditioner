@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.4.9] - 2027-01-01
+
+### Fixed
+- Return `stage_storage_unavailable` when shared Data models are incomplete or bound to a stale connection. Leave the original child untouched.
+- Reject conflicting native SubTask type, exchange or protocol version before evaluation. Recognize the original delivery after the saved dispatch advances.
+
 ## [0.4.8] - 2026-12-31
 
 ### Fixed
