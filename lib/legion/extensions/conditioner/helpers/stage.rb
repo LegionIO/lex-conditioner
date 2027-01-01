@@ -267,9 +267,10 @@ module Legion
           def debug_entry(decision:, debug:, **)
             return unless debug && @id.is_a?(Integer) && @id.positive?
 
+            summary = decision.slice(:group, :clauses, :visited_clauses)
+            summary[:matching_clauses] = decision[:rules].count { |rule| rule[:result] == true }
             { task_id: @id, function: 'check', runner_class: Legion::Extensions::Conditioner::Runners::Conditioner.to_s,
-              valid: decision[:valid], explanation: decision.slice(:group, :clauses, :visited_clauses)
-                                                    .merge(matching_clauses: decision[:rules].count { |rule| rule[:result] == true }) }
+              valid: decision[:valid], explanation: summary }
           end
 
           def settle(outcome:, **)

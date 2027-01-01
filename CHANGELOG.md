@@ -9,6 +9,7 @@
 
 ### Changed
 - Require legion-data 1.11.29 and legion-transport 1.4.35 or later. Standalone evaluation still needs no connected services.
+- Compile SQLite against the Ruby 4.1 preview ABI for the native model tests.
 
 ## [0.4.7] - 2026-12-31
 
