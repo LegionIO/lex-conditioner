@@ -36,10 +36,28 @@ module Legion
           @values = input[:values]
           @conditions = input[:conditions]
           log.debug '[conditioner] parsing condition input'
-          @conditions = json_load(@conditions) if @conditions.is_a?(String)
-          validate_vars
+          @conditions = if @conditions.is_a?(String)
+                          json_load(@conditions)
+                        elsif @conditions.is_a?(Hash)
+                          normalize_keys(group: @conditions)
+                        else
+                          @conditions
+                        end
           @values = to_dotted_hash(@values)
           validate_controls(conditions: @conditions)
+        end
+
+        def normalize_keys(group:, **)
+          group.transform_keys { |key| key.to_s.to_sym }.transform_values do |rules|
+            next rules unless rules.is_a?(Array)
+
+            rules.map do |rule|
+              next rule unless rule.is_a?(Hash)
+
+              entry = rule.transform_keys { |key| key.to_s.to_sym }
+              entry.key?(:all) || entry.key?(:any) ? normalize_keys(group: entry) : entry
+            end
+          end
         end
 
         def valid?
@@ -47,8 +65,7 @@ module Legion
           if @valid.nil?
             evaluation = group_evaluation(conditions: @conditions)
             @valid = evaluate(evaluation: evaluation)
-            @decision_trace = trace_evaluation(evaluation: evaluation).merge(valid: @valid)
-            log.debug "[conditioner] decision group=#{evaluation[:group]} valid=#{@valid} visited=#{@decision_trace[:visited_clauses]}"
+            @decision = evaluation
           end
           @valid
         end
@@ -64,7 +81,7 @@ module Legion
         def result(**)
           validate_controls(conditions: @conditions)
           evaluation = group_evaluation(conditions: @conditions)
-          log.debug "[conditioner] result group=#{evaluation[:group]} clauses=#{evaluation[:rules].size}"
+          log.debug '[conditioner] decision and diagnostics requested'
           verdict = evaluate(evaluation: evaluation)
           { valid: verdict, explanation: explain_evaluation(evaluation: evaluation) }
         end
@@ -110,23 +127,36 @@ module Legion
         # A decision-only receipt must not evaluate branches that valid? skipped.
         def decision_trace
           valid?
-          @decision_trace
+          trace_evaluation(evaluation: @decision).merge(valid: @valid)
         end
 
         def group_evaluation(conditions:, **)
-          raise Legion::Extensions::Conditioner::ConfigurationError, 'condition group must be a Hash' unless conditions.is_a?(Hash)
+          { groups: conditions, children: {} }
+        end
 
-          conditions = conditions.transform_keys { |key| key.to_s.to_sym }
-          group = conditions.keys.first
-          unless conditions.size == 1 && %i[all any].include?(group) && conditions[group].is_a?(Array)
+        # Runner configuration is validated before any effect. The public rule
+        # traversal retains the original permissive fold and raw leaf results.
+        def validate_configuration!(conditions: @conditions, require_objects: false, **)
+          unless conditions.is_a?(Hash) && conditions.size == 1 && %i[all any].include?(conditions.keys.first) && conditions.values.first.is_a?(Array)
             raise Legion::Extensions::Conditioner::ConfigurationError, 'condition group must contain exactly one all or any Array'
           end
 
-          { group: group, rules: conditions.fetch(group), children: {} }
+          conditions.values.first.each do |rule|
+            unless rule.is_a?(Hash)
+              raise Legion::Extensions::Conditioner::ConfigurationError, 'condition rule must be a Hash' if require_objects
+
+              next
+            end
+
+            if rule.key?(:all) || rule.key?(:any)
+              validate_configuration!(conditions: rule, require_objects: require_objects)
+            else
+              condition_validate_rule(rule: rule)
+            end
+          end
+          self
         end
 
-        # Retain configuration/schema rejections without executing predicates.
-        # Non-Hash malformed branches retain their error when a public view visits them.
         def validate_controls(conditions:, **)
           operators = settings[:allowed_operators]
           unless operators.is_a?(Hash) && operators.all? do |name, enabled|
@@ -135,85 +165,81 @@ module Legion
             raise Legion::Extensions::Conditioner::ConfigurationError, 'allowed_operators must map supported operator names to true or false'
           end
 
-          evaluation = group_evaluation(conditions: conditions)
-          evaluation.fetch(:rules).each do |rule|
-            next unless rule.is_a?(Hash)
+          return unless conditions.is_a?(Hash)
 
-            rule = rule.transform_keys { |key| key.to_s.to_sym }
-            if rule.key?(:all) || rule.key?(:any)
-              validate_controls(conditions: rule)
-            else
-              condition_validate_rule(rule: rule)
+          conditions.each_value do |rules|
+            next unless rules.is_a?(Array)
+
+            rules.grep(Hash).each do |rule|
+              if rule.key?(:all) || rule.key?(:any)
+                validate_controls(conditions: rule)
+              elsif (BINARY_OPS + UNARY_OPS).include?(rule[:operator]) && operators.transform_keys(&:to_s)[rule[:operator]] != true
+                raise Legion::Extensions::Conditioner::ConfigurationError, "Condition operator disabled: #{rule[:operator]}"
+              end
             end
           end
         end
 
-        def child_evaluation(evaluation:, index:, **)
-          evaluation.fetch(:children)[index] ||= { rule: evaluation.fetch(:rules).fetch(index) }
+        def child_evaluation(evaluation:, group:, index:, rule:, **)
+          children = evaluation[:children][group] ||= []
+          children[index] ||= { rule: rule }
         end
 
         def prepare_rule(evaluation:, **)
-          return if evaluation.key?(:prepared)
+          return if evaluation.key?(:nested) || evaluation.key?(:actual)
 
           rule = evaluation.fetch(:rule)
-          # Use the published native operations: reached nil/String/Array rules
-          # retain their real NoMethodError/TypeError rather than a fallback.
-          nested = rule.include?(:all) || rule.include?(:any)
-          rule[:operator] unless rule.is_a?(Hash)
-          raise Legion::Extensions::Conditioner::ConfigurationError, 'condition rule must be a Hash' unless rule.is_a?(Hash)
-
-          rule = rule.transform_keys { |key| key.to_s.to_sym }
-          evaluation[:rule] = rule
-          if nested || rule.key?(:all) || rule.key?(:any)
-            evaluation[:nested] = group_evaluation(conditions: rule)
+          if rule.include?(:all)
+            evaluation[:nested] = group_evaluation(conditions: { all: rule[:all] })
+          elsif rule.include?(:any)
+            evaluation[:nested] = group_evaluation(conditions: { any: rule[:any] })
           else
-            condition_validate_rule(rule: rule)
             evaluation[:actual] = @values[rule[:fact]]
           end
-          evaluation[:prepared] = true
         end
 
         def evaluate(evaluation:, **)
           return evaluation[:result] if evaluation.key?(:result)
+          return evaluate_groups(evaluation: evaluation) if evaluation.key?(:groups)
 
-          if evaluation.key?(:group)
-            result = evaluation[:group] == :all
-            evaluation.fetch(:rules).each_index do |index|
-              value = evaluate(evaluation: child_evaluation(evaluation: evaluation, index: index))
-              if evaluation[:group] == :any && value == true
-                result = true
-                break
-              elsif evaluation[:group] == :all && value == false
-                result = false
-                break
-              end
+          prepare_rule(evaluation: evaluation)
+          return evaluation[:result] = evaluate(evaluation: evaluation[:nested]) if evaluation.key?(:nested)
+
+          rule = evaluation.fetch(:rule)
+          operator = rule[:operator]
+          comparator = Legion::Extensions::Conditioner::Comparator
+          evaluation[:result] = if BINARY_OPS.include?(operator)
+                                  comparator.public_send(:"#{operator}?", rule[:fact], rule[:value], @values)
+                                elsif UNARY_OPS.include?(operator)
+                                  method = UNARY_METHOD_MAP.fetch(operator) { :"#{operator}?" }
+                                  comparator.public_send(method, rule[:fact], @values)
+                                end
+        end
+
+        def evaluate_groups(evaluation:, **)
+          evaluation[:groups].each do |group, rules|
+            rules.each_with_index do |rule, index|
+              value = evaluate(evaluation: child_evaluation(evaluation: evaluation, group: group, index: index, rule: rule))
+              return true if group == :any && value == true
+              return false if group == :all && value == false
             end
-          else
-            prepare_rule(evaluation: evaluation)
-            result = if evaluation.key?(:nested)
-                       evaluate(evaluation: evaluation.fetch(:nested))
-                     else
-                       rule = evaluation.fetch(:rule)
-                       arguments = { fact: rule[:fact], values: { rule[:fact] => evaluation[:actual] } }
-                       arguments[:value] = rule[:value] if BINARY_OPS.include?(rule[:operator])
-                       method = UNARY_METHOD_MAP.fetch(rule[:operator]) { :"#{rule[:operator]}?" }
-                       Legion::Extensions::Conditioner::Comparator.public_send(method, **arguments)
-                     end
+            return false if group == :any
+            return true if group == :all
           end
-          evaluation[:result] = result
         end
 
         def explain_evaluation(evaluation:, **)
           return evaluation[:explanation] if evaluation.key?(:explanation)
 
-          if evaluation.key?(:group)
-            rules = evaluation.fetch(:rules).each_index.map do |index|
-              explain_evaluation(evaluation: child_evaluation(evaluation: evaluation, index: index))
+          if evaluation.key?(:groups)
+            group = evaluation[:groups].keys.first
+            rules = evaluation[:groups][group].map.with_index do |rule, index|
+              explain_evaluation(evaluation: child_evaluation(evaluation: evaluation, group: group, index: index, rule: rule))
             end
             # Published diagnostics use Ruby truthiness; the authoritative
             # decision above deliberately retains its strict Boolean fold.
-            valid = evaluation[:group] == :all ? rules.all? { |rule| rule[:result] } : rules.any? { |rule| rule[:result] }
-            explanation = { valid: valid, group: evaluation[:group], rules: rules }
+            valid = group == :all ? rules.all? { |rule| rule[:result] } : rules.any? { |rule| rule[:result] }
+            explanation = { valid: valid, group: group, rules: rules }
           else
             prepare_rule(evaluation: evaluation)
             if evaluation.key?(:nested)
@@ -230,11 +256,10 @@ module Legion
         end
 
         def trace_evaluation(evaluation:, **)
-          if evaluation.key?(:group)
-            rules = evaluation.fetch(:children).sort_by(&:first).filter_map do |_, child|
-              trace_evaluation(evaluation: child) if child.key?(:result)
-            end
-            { group: evaluation[:group], rules: rules, clauses: evaluation.fetch(:rules).size, visited_clauses: rules.size }
+          if evaluation.key?(:groups)
+            group, clauses = evaluation[:groups].first
+            rules = evaluation[:children].fetch(group, []).map { |child| trace_evaluation(evaluation: child) }
+            { group: group, rules: rules, clauses: clauses.size, visited_clauses: rules.size }
           elsif evaluation.key?(:nested)
             trace_evaluation(evaluation: evaluation.fetch(:nested)).merge(result: evaluation[:result])
           else

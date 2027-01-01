@@ -183,6 +183,18 @@ RSpec.describe Legion::Extensions::Conditioner::Runners::Conditioner do
     expect(published.first).to include(engine: 'unsupported_engine', transformation: '{}', function: 'run')
   end
 
+  it 'forwards explicit legacy checks and sends with or without task IDs and no connected data' do
+    Legion::Settings[:extensions][:conditioner].delete(:consent_tiers)
+    [nil, 12].each do |id|
+      options = { task_id: id, function: 'run', runner_routing_key: 'example.run', results: { value: 2 } }.compact
+      expect(runner.check(conditions: conditions, allowed: true, **options)).to include(valid: true, task_id: id, status: 'task.queued')
+      expect(runner.send_task(**options)).to include(success: true, task_id: id, status: 'task.queued')
+    end
+    expect(published.map { |body| body[:task_id] }).to eq([nil, nil, 12, 12])
+    expect(published).to all(include(args: { value: 2 }))
+    expect(Legion::Extensions::Conditioner::Client.new.evaluate(conditions: conditions, values: { allowed: true })).to include(valid: true)
+  end
+
   it 'uses the full generated exchange and explicit arguments without a database' do
     route = 'lex.example.runners.worker.run'
     runner.check(conditions: conditions, allowed: true, function_id: 14, function: 'run', runner_routing_key: route, args: { x: 1 }, results: { x: 2 })

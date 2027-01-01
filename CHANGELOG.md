@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.4.8] - 2026-12-31
+
+### Fixed
+- Claim a bound condition delivery once and compare the complete saved Task, parent and registered graph again when preparing its native handoff. Persist the next dispatch before publication. Preserve the original binding, lineage, inputs and destination ownership.
+- Store skips and configuration failures conditionally. Restore only a definite failed send for retry and hold uncertain sends for reconciliation. Preserve unbound and explicit-route forwarding.
+- Restore the published public rule traversal for permissive inputs while keeping runner configuration checks and explicit operator restrictions. Keep positional Condition and Comparator calls.
+
+### Changed
+- Require legion-data 1.11.29 and legion-transport 1.4.35 or later. Standalone evaluation still needs no connected services.
+
 ## [0.4.7] - 2026-12-31
 
 ### Fixed

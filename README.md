@@ -68,7 +68,9 @@ Legion::Extensions::Conditioner::Comparator.equal?('status', 200, values) # => t
 
 Rules use `all`/`any` grouping with `fact`/`operator`/`value` entries. Facts use dot notation for nested keys.
 
-Each group has exactly one `all` or `any` key containing an array. Hash rules require a nonempty string `fact`, a supported enabled `operator`, and a `value` for binary operators only. Invalid root/schema shapes and disabled/unsupported operators remain rejected before predicate execution, even in unvisited Hash branches. These explicit controls deliberately differ from permissive 0.3.5 invalid-input results.
+For runner calls, use one `all` or `any` array per group. Each rule needs a nonempty string `fact`, a supported enabled `operator`, and a `value` for binary operators only. Runners validate the group and Hash rule configuration before dispatch, including unvisited Hash branches. Bound deliveries also require every clause to be an object.
+
+Standalone `Condition` traversal and `Client#evaluate` preserve the published 0.3.5 fold even for permissive inputs. An unknown operator returns a nil leaf, which can let an `all` group pass. Mixed top-level groups use the first recognized group for the decision. Inside a rule, `all` takes precedence over `any`. An empty root returns the empty Hash from `validate_test` and raises during full diagnostics. Use `condition.validate_configuration!` to check runner configuration before using a standalone verdict to start work. Explicitly disabled operators remain disabled on every path.
 
 Decision traversal short-circuits. A requested full explanation visits the remaining rules and preserves native errors from malformed nil/String/Array branches or invalid comparisons; it does not manufacture a pass, skip or empty explanation. `Client#evaluate` requests both views, so it can raise during diagnostics after a short-circuited decision. Invalid JSON retains its native parse error.
 
@@ -137,11 +139,34 @@ Read `valid` to determine whether the condition matched. A successful evaluation
 | Well-formed non-match | `success: true, valid: false, status: 'task.skipped'` | None |
 | Invalid rules or missing destination | `success: false, status: 'conditioner.failed'` | None |
 
-The subscription calls the condition runner directly. Only the destination runner can complete the destination task. Successful handoffs use `publish!`. A rejected delivery raises `Legion::Transport::PublishRejected` for subscription retry. A tracked non-match updates the destination through `task_update(task_id, status, results: outcome)`. The installed host owns status and result persistence: older task helpers write only the status when Data is connected, while newer helpers can retain `results:` too. Verify the installed host before relying on persisted explanations. Persistence errors and unexpected programming errors propagate. Non-`ConfigurationError` exceptions propagate to the subscription's native retry/rejection policy without another `task_update`; this stage does not manufacture a terminal destination outcome. Requested debug logging records the evaluation summary separately. The 0.3.5 baseline wrote `conditioner.exception` itself.
+The subscription uses `use_runner false` so that only the destination runner can complete the existing invocation. Task generation and relationship expansion stay off. Use a host that checks extension lifecycle admission before direct subscription calls. The host owns acknowledgements and retries. A returned failure Hash is acknowledged. Publication exceptions reach the subscription.
+
+For ordinary unbound work a tracked non-match uses `task_update(task_id, status, results: outcome)`. The installed host owns persistence on this path. Older helpers write only the status when Data is connected. Unexpected programming and persistence errors propagate.
 
 With `debug: true` and a supplied positive integer task ID (or a digit-string representation), the condition stage calls the existing native `generate_task_log` helper. The entry contains the decision, group, total and visited top-level clause counts, and literal-true matches among the visited clauses. It includes no raw facts, arguments, conditions or results, creates no auxiliary task and adds no status update. A task ID nested in business arguments does not enable logging. Manual `check` receipts use visited-only decision metadata under `explanation`, including `clauses` and `visited_clauses`; they do not request the full public diagnostic view merely to build a handoff result.
 
 The forwarding envelope preserves task lineage, principal and tenant context, correlation IDs, deadlines, schema, engine options and business arguments. Nonempty string, hash and array templates go to Transformer. Direct dispatch uses `args` when supplied and otherwise forwards `results` as arguments. The destination receives no consumed `conditions`. For explicit routes such as `lex.example.runners.worker.run`, the exchange is `lex.example`.
+
+#### Bound native deliveries
+
+A worker receiving a native child loads the Task by ID and compares the delivered metadata, rule and inputs with the saved dispatch. The entry binding, relationship snapshot and target revision stay in the Task payload. Neither the routing key nor an ID alone identifies bound work. A queue-name retry can carry the same original packet. Direct `send_task(**opts)` cannot claim or resume bound work.
+
+The guard checks the committed parent result and child index, original arguments, root binding, tenant, cancellation, deadlines, graph revision and registered route. Both the claim from `conditioner.queued` to `task.dispatching` and the final transition use Data's `Task.update_bound` with the original complete graph and immediate parent. This checks what the statement can see. A separate root is also rechecked before preparation. Only the winner evaluates. Delivery headers outside the verified fields cannot supply business facts.
+
+| Observation | Behavior |
+| --- | --- |
+| Unavailable storage, conflicting identity or changed route | Return `task.blocked` with `stage_storage_unavailable`, `stage_identity_mismatch` or `stage_route_unavailable`. No legacy fallback or downstream publication. |
+| Duplicate claim, advanced or terminal task | Return `duplicate: true`, `valid: false` and the observed status. No new evaluation or publication. |
+| Non-match or configuration failure | Conditionally store `task.skipped` or `conditioner.failed` with the result, then report via native TaskUpdate. A failed report cannot erase the stored outcome. |
+| Pass | Save the exact `dynamic` or `transform` dispatch, preserving the outer commitments. Publish once with mandatory routing, publisher confirms and spooling disabled. |
+| Known pre-send failure, nack or unroutable return | Restore the original bytes and `conditioner.queued` only while the same claim or preparation still matches. Propagate for native retry. |
+| Timeout, spool response or interrupted publish | Hold the matching preparation as `task.unknown` with publication evidence. Leave an advanced consumer untouched. |
+
+**Recovery limit.** A process death or storage loss can prevent the recovery write. A Task can remain `task.dispatching`, `task.queued` or `transformer.queued`. The saved `conditioner_publication` records the prepared identity and input digest. Preparation alone cannot establish whether a send happened. A successful call returns the native publication receipt and leaves the prepared payload available for destination pickup. Reconcile the original Task against broker and consumer evidence before any manual recovery. Never replay based on age or retry count. Automatic recovery from a hard stop between preparation and confirmation remains unresolved.
+
+The standalone client and explicit routes with or without a Task ID still work without a database connection. Native child envelopes that need storage to distinguish bound and unbound work require Data-backed workers. A verified unbound child retains legacy forwarding without a durable claim. A missing nonblank saved mapping blocks delivery, including when a producer treats a nonblank placeholder as empty.
+
+Keep bound routes inactive until compatible producers, admission-aware hosts, guarded mapping and destination consumers, and shared Data-backed workers are deployed and verified together. Do not mix guarded and unguarded workers on an active bound queue. Check actual broker routing, restart and recovery before activation.
 
 ### Additional runners
 
@@ -166,7 +191,7 @@ The root extension declares its defaults in `default_settings`. The standalone c
 | `default_domain` / `unclassified_domain` | `'default'` / `'unclassified'` | Domain classification labels |
 | `resolutions` | `{primary: 'primary', secondary: 'secondary', none: 'none'}` | Resolution labels, independent of acceptance decisions |
 
-Transport owns the canonical statuses, routes and metadata fields. Publication policy lives in `transport.task_publication`. For tracked rejections the host task helper uses the Task model when Data is connected or publishes a TaskUpdate message when disconnected.
+Transport owns the canonical statuses, routes and metadata fields. Publication policy lives in `transport.task_publication`. On the unbound path the host task helper uses the Task model when Data is connected or publishes a TaskUpdate message when disconnected.
 
 Example operator restriction:
 
@@ -188,6 +213,8 @@ Transport owns these wire names. CI uses released dependencies.
 ## Requirements
 
 - Ruby >= 3.4
+- `legion-data` >= 1.11.29 and `legion-transport` >= 1.4.35
+- Bound workers require shared, migrated SQLite or PostgreSQL models and confirmed mandatory publication
 - [LegionIO](https://github.com/LegionIO/LegionIO) framework (for AMQP actor mode)
 - Standalone Client requires only installed gem dependencies, without loading LegionIO or connecting to a database/broker
 

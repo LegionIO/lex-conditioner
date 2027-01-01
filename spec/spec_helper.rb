@@ -8,6 +8,7 @@ require 'legion/logging'
 require 'legion/settings'
 require 'legion/json'
 require 'legion/transport'
+require 'legion/data'
 require 'legion/extensions/conditioner'
 
 Legion::Logging.setup(level: 'fatal')
@@ -21,6 +22,7 @@ module Legion
         include Legion::Logging::Helper
         include Legion::Settings::Helper
         include Legion::JSON::Helper
+        include Legion::Data::Helper
         include Legion::Extensions::Helpers::Task
       end
     end

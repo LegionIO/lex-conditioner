@@ -121,16 +121,35 @@ RSpec.describe Legion::Extensions::Conditioner::Condition, 'published 0.3.5 outc
     ]
     expect(Legion::Extensions::Conditioner::Comparator).not_to receive(:true?)
     invalid.each do |rule|
-      expect { described_class.new(conditions: { all: [rule] }, values: { enabled: true }) }
+      expect { described_class.new(conditions: { all: [rule] }, values: { enabled: true }).validate_configuration! }
         .to raise_error(Legion::Extensions::Conditioner::ConfigurationError)
     end
   end
 
-  it 'retains the explicitly approved invalid-input controls rather than claiming universal equivalence' do
+  it 'preserves permissive 0.3.5 decisions and diagnostics without forwarding malformed rules' do
+    unknown = { fact: 'enabled', operator: 'unsupported_operator' }
+    condition = described_class.new({ conditions: '{"all":[]}', values: { enabled: true } })
+    expect(condition.evaluate_rule(unknown)).to be_nil
+    expect(condition.explain_rule(unknown)).to eq(unknown.merge(actual: true, result: nil))
+    expect(condition.validate_test({})).to eq({})
+    expect { condition.explain_test({}) }.to raise_error(NoMethodError)
+    expect(condition.validate_test(any: [], all: [])).to be(false)
+    expect(condition.evaluate_rule(any: [], all: [])).to be(true)
+    expect(condition.evaluate_rule(fact: 'absent', operator: 'equal')).to be(true)
+    expect(condition.evaluate_rule(fact: 'enabled', operator: 'is_true', extra: 1)).to be(true)
+    expect(condition.explain_rule(fact: 'enabled', operator: 'is_true', value: 2)).to include(result: true, value: 2)
+    client = Legion::Extensions::Conditioner::Client.new
+    expect(client.evaluate(conditions: { all: [unknown], any: [] }, values: { enabled: true }))
+      .to include(valid: true, explanation: include(group: :all, valid: false, rules: [include(result: nil)]))
+    expect(client.evaluate(conditions: { any: [{ fact: 'enabled', operator: 'is_true' }, unknown] }, values: { enabled: true }))
+      .to include(valid: true, explanation: include(rules: [include(result: true), include(result: nil)]))
+  end
+
+  it 'checks the full runner configuration independently of the public decision' do
     unknown = { fact: 'enabled', operator: 'unsupported_operator' }
     [{ all: [unknown] }, { any: [unknown] }, {}, { all: [], any: [] },
      { any: [{ fact: 'enabled', operator: 'is_true' }, unknown] }].each do |rules|
-      expect { described_class.new(conditions: rules, values: { enabled: true }).valid? }
+      expect { described_class.new(conditions: rules, values: { enabled: true }).validate_configuration! }
         .to raise_error(Legion::Extensions::Conditioner::ConfigurationError)
     end
     Legion::Settings[:extensions][:conditioner][:allowed_operators][:is_true] = false

@@ -1,10 +1,7 @@
 # frozen_string_literal: true
 
 require 'legion/extensions/conditioner/helpers/condition'
-require 'legion/extensions/conditioner/helpers/dispatch'
-require 'legion/transport/task/protocol'
-require 'legion/transport'
-require 'legion/transport/messages/subtask'
+require 'legion/extensions/conditioner/helpers/stage'
 
 module Legion
   module Extensions
@@ -15,23 +12,19 @@ module Legion
           include Legion::Transport::Task::Protocol::Helper
 
           def check(conditions:, **payload)
+            stage = Legion::Extensions::Conditioner::Helpers::Stage.new
+            receipt = stage.admit(packet: payload.merge(conditions: conditions), connected: data_connected?, claim: true)
+            return { **receipt } if receipt
+
             begin
               log.debug '[conditioner] checking condition stage'
-              condition = Legion::Extensions::Conditioner::Condition.new(conditions: conditions, values: payload)
-              valid = condition.valid?
-              decision = condition.decision_trace
-              task_id = payload[:task_id]
-              task_id = Integer(task_id, 10, exception: false) if task_id.is_a?(String) && task_id.match?(/\A\d+\z/)
-              if payload[:debug] && task_id.is_a?(Integer) && task_id.positive?
-                explanation = decision
-                generate_task_log(task_id: task_id, function: 'check', runner_class: Legion::Extensions::Conditioner::Runners::Conditioner.to_s,
-                                  valid: explanation[:valid],
-                                  explanation: { group: explanation[:group], clauses: explanation[:clauses],
-                                                 visited_clauses: explanation[:visited_clauses],
-                                                 matching_clauses: explanation[:rules].count { |rule| rule[:result] == true } })
-              end
-              if valid
-                dispatch = send_task(**payload)
+              decision = stage.decision(conditions: conditions, values: payload)
+              entry = stage.debug_entry(decision: decision, debug: payload[:debug])
+              generate_task_log(**entry) if entry
+              if decision[:valid]
+                dispatch = stage.claimed? ? stage.forward : send_task(**payload)
+                return { **dispatch } unless dispatch[:publication]
+
                 log.debug "[conditioner] decision forwarded group=#{decision[:group]} status=#{dispatch[:status]}"
                 return { **dispatch, valid: true, explanation: decision }
               end
@@ -44,31 +37,25 @@ module Legion
               outcome = { success: false, valid: false, status: task_status(name: :conditioner_failed), task_id: payload[:task_id], error: e.message }
             end
 
-            if payload[:task_id]
-              update = task_update(payload[:task_id], outcome[:status], results: outcome)
+            if stage.claimed?
+              stage.settle(outcome: outcome)
+            else
+              update = task_update(payload[:task_id], outcome[:status], results: outcome) if payload[:task_id]
               raise Legion::Transport::PublishRejected.new(result: update) if update.is_a?(Hash) && update[:accepted] == false
-            end
 
-            outcome
+              outcome
+            end
+          ensure
+            stage&.recover
           end
 
           def send_task(**opts)
-            fields = Legion::Transport::Task::Protocol::METADATA_FIELDS
-            envelope = opts.slice(*fields, :transformation, :results, :args, :kwargs, :function_args, :payload, :runner_id)
-            if Legion::Extensions::Conditioner::Helpers::Dispatch.transformation_present?(template: opts[:transformation])
-              message = Legion::Transport::Messages::SubTask.new(**envelope, routing_key: task_route(name: :transform))
-              status = task_status(name: :transformer_queued)
-            else
-              connected = envelope[:function_id].is_a?(Integer) && data_connected?
-              message = Legion::Extensions::Conditioner::Helpers::Dispatch.destination_task(data_connected: connected, **envelope.except(:transformation))
-              status = task_status(name: :queued)
-            end
-            publication = message.publish!
-            log.info "[conditioner] handoff accepted status=#{status} task_id_present=#{!opts[:task_id].nil?}"
-            { success: true, task_id: opts[:task_id], status: status, publication: publication }
-          rescue Legion::Transport::PublishRejected, IOError, SystemCallError => e
-            handle_exception(e, level: :error, handled: false, operation: :send_task)
-            raise
+            connected = data_connected?
+            refusal = Legion::Extensions::Conditioner::Helpers::Stage.new.admit(packet: opts, connected: connected, claim: false)
+            return { **refusal } if refusal
+
+            handoff = Legion::Extensions::Conditioner::Helpers::Dispatch.prepare(options: opts, data_connected: connected)
+            Legion::Extensions::Conditioner::Helpers::Dispatch.publish(handoff: handoff)
           end
         end
       end

@@ -23,7 +23,7 @@ RSpec.describe Legion::Extensions::Conditioner::Condition do
       expect(condition.explain_test(any: [rule])).to include(group: :any, valid: true)
       expect(condition.evaluate_rule(rule)).to be(true)
       expect(condition.explain_rule(rule)).to eq(condition.explain[:rules].first)
-      expect { condition.evaluate_rule(rule.merge(operator: 'invalid')) }.to raise_error(Legion::Extensions::Conditioner::ConfigurationError)
+      expect(condition.evaluate_rule(rule.merge(operator: 'invalid'))).to be_nil
     end
 
     it 'preserves raw predicate values while any requires a literal true' do
@@ -477,19 +477,19 @@ RSpec.describe Legion::Extensions::Conditioner::Condition do
         described_class.new(conditions: { any: [
                               { fact: 'enabled', operator: 'is_true' },
                               { fact: 'enabled', operator: 'truish' }
-                            ] }, values: { enabled: true })
+                            ] }, values: { enabled: true }).validate_configuration!
       end.to raise_error(Legion::Extensions::Conditioner::ConfigurationError, /operator/)
     end
 
     it 'rejects groups with mixed all and any rules' do
       expect do
-        described_class.new(conditions: { all: [], any: [] }, values: {})
+        described_class.new(conditions: { all: [], any: [] }, values: {}).validate_configuration!
       end.to raise_error(Legion::Extensions::Conditioner::ConfigurationError, /exactly one/)
     end
 
     it 'rejects rules without a binary operand' do
       expect do
-        described_class.new(conditions: { all: [{ fact: 'enabled', operator: 'equal' }] }, values: { enabled: nil })
+        described_class.new(conditions: { all: [{ fact: 'enabled', operator: 'equal' }] }, values: { enabled: nil }).validate_configuration!
       end.to raise_error(Legion::Extensions::Conditioner::ConfigurationError, /requires value/)
     end
 

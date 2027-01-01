@@ -13,6 +13,7 @@ module Legion
 
           def classify(conditions:, domain: nil, **payload)
             condition = Legion::Extensions::Conditioner::Condition.new(conditions: conditions, values: payload.merge(domain: domain))
+            condition.validate_configuration!
             classification = if condition.valid?
                                domain ? domain.to_s : settings.fetch(:default_domain)
                              else

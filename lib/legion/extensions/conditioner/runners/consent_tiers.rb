@@ -15,6 +15,7 @@ module Legion
 
           def evaluate(conditions:, tier: nil, **payload)
             condition = Legion::Extensions::Conditioner::Condition.new(conditions: conditions, values: payload.merge(tier: tier))
+            condition.validate_configuration!
             tiers = settings.fetch(:consent_tiers)
             unless tiers.is_a?(Array) && !tiers.empty? && tiers.all? { |value| value.is_a?(String) && !value.empty? }
               raise Legion::Extensions::Conditioner::ConfigurationError, 'consent_tiers must be a nonempty Array of tier names'

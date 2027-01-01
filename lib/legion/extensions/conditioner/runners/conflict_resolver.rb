@@ -13,8 +13,10 @@ module Legion
 
           def resolve(conditions:, competing_conditions: nil, **payload)
             primary = Legion::Extensions::Conditioner::Condition.new(conditions: conditions, values: payload)
+            primary.validate_configuration!
             unless primary.valid? || competing_conditions.nil?
               secondary = Legion::Extensions::Conditioner::Condition.new(conditions: competing_conditions, values: payload)
+              secondary.validate_configuration!
             end
             selection = if primary.valid?
                           :primary
