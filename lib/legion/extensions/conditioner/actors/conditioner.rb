@@ -5,16 +5,14 @@ module Legion
     module Conditioner
       module Actor
         class Conditioner < Legion::Extensions::Actors::Subscription
+          # This stage forwards an existing destination task. It neither creates
+          # another task nor completes it or expands its relationships here.
+          check_subtask false
+          generate_task false
+          use_runner false
+
           def runner_function
             'check'
-          end
-
-          def check_subtask?
-            false
-          end
-
-          def generate_task?
-            false
           end
         end
       end

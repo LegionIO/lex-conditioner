@@ -18,6 +18,14 @@ RSpec.describe Legion::Extensions::Conditioner::Client do
       end
     end
 
+    it 'normalizes symbolic facts and operators in Hash conditions' do
+      result = client.evaluate(
+        conditions: { all: [{ fact: :status, operator: :equal, value: 200 }] },
+        values:     { status: 200 }
+      )
+      expect(result).to include(valid: true, explanation: include(valid: true))
+    end
+
     context 'with failing conditions' do
       it 'returns valid: false' do
         result = client.evaluate(
@@ -29,14 +37,14 @@ RSpec.describe Legion::Extensions::Conditioner::Client do
     end
 
     context 'explanation hash' do
-      it 'includes explanation with rules array' do
+      it 'returns the documented decision and explanation contract' do
         result = client.evaluate(
           conditions: { all: [{ fact: 'name', operator: 'equal', value: 'legion' }] },
           values:     { name: 'legion' }
         )
-        expect(result[:explanation]).to be_a(Hash)
-        expect(result[:explanation][:rules]).to be_an(Array)
-        expect(result[:explanation][:rules]).not_to be_empty
+        expect(result).to eq(valid: true, explanation: { valid: true, group: :all, rules: [
+                               { fact: 'name', operator: 'equal', value: 'legion', actual: 'legion', result: true }
+                             ] })
       end
     end
 

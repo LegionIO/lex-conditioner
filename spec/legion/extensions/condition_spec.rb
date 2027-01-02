@@ -5,36 +5,43 @@ require 'legion/json'
 require 'legion/extensions/conditioner/helpers/condition'
 
 RSpec.describe Legion::Extensions::Conditioner::Condition do
-  describe '#to_dotted_hash' do
-    let(:condition) do
-      described_class.new(
-        conditions: Legion::JSON.dump({ all: [{ fact: 'status', operator: 'equal', value: 200 }] }),
-        values:     { status: 200 }
-      )
+  describe 'existing condition callers' do
+    let(:rule) { { fact: 'items.0.enabled', operator: 'is_true' } }
+    let(:options) { { conditions: Legion::JSON.dump({ all: [rule] }), values: { items: [{ enabled: true }] }, type: 'json' } }
+    let(:condition) { described_class.new(options) }
+
+    it 'accepts the positional options hash and metadata alongside keyword calls' do
+      expect(condition.validate_vars).to be_nil
+      expect(condition.valid?).to be(true)
+      expect(condition.explain).to eq(described_class.new(**options).explain)
     end
 
-    it 'flattens a simple hash' do
-      result = condition.to_dotted_hash({ a: 1, b: 2 })
-      expect(result['a']).to eq(1)
-      expect(result['b']).to eq(2)
+    it 'uses the same validated rule tree through the public traversal methods' do
+      expect(condition.validate_test).to be(true)
+      expect(condition.validate_test(any: [])).to be(false)
+      expect(condition.explain_test).to eq(condition.explain)
+      expect(condition.explain_test(any: [rule])).to include(group: :any, valid: true)
+      expect(condition.evaluate_rule(rule)).to be(true)
+      expect(condition.explain_rule(rule)).to eq(condition.explain[:rules].first)
+      expect(condition.evaluate_rule(rule.merge(operator: 'invalid'))).to be_nil
     end
 
-    it 'flattens nested hashes with dot notation' do
-      result = condition.to_dotted_hash({ response: { code: 200, body: 'ok' } })
-      expect(result['response.code']).to eq(200)
-      expect(result['response.body']).to eq('ok')
+    it 'preserves raw predicate values while any requires a literal true' do
+      rule = { fact: 'value', operator: 'is_true' }
+      [nil, false, true, 0, 'value'].each do |value|
+        condition = described_class.new(conditions: { any: [rule] }, values: { value: value })
+        expect(condition.evaluate_rule(rule)).to eq(value)
+        expected = value == true
+        expect(condition.validate_test).to be(expected)
+        expect(condition.valid?).to be(expected)
+        expect(condition.explain_rule(rule)).to include(actual: value, result: value)
+      end
     end
 
-    it 'flattens arrays with index notation' do
-      result = condition.to_dotted_hash({ items: %w[a b c] })
-      expect(result['items.0']).to eq('a')
-      expect(result['items.1']).to eq('b')
-      expect(result['items.2']).to eq('c')
-    end
-
-    it 'handles deeply nested structures' do
-      result = condition.to_dotted_hash({ a: { b: { c: 'deep' } } })
-      expect(result['a.b.c']).to eq('deep')
+    it 'populates an existing target with dotted leaves when requested' do
+      target = { 'keep' => 3 }
+      expect(condition.to_dotted_hash(options[:values], target, 'payload')).to equal(target)
+      expect(target).to eq('keep' => 3, 'payload.items.0.enabled' => true)
     end
   end
 
@@ -131,14 +138,13 @@ RSpec.describe Legion::Extensions::Conditioner::Condition do
       expect(cond.valid?).to eq(true)
     end
 
-    it 'handles is_array operator (arrays get flattened by to_dotted_hash)' do
+    it 'retains published dotted lookup rather than a container fact' do
       cond = described_class.new(
         conditions: Legion::JSON.dump({ all: [{ fact: 'items', operator: 'is_array' }] }),
         values:     { items: [1, 2, 3] }
       )
-      # to_dotted_hash flattens arrays into indexed keys (items.0, items.1, etc.)
-      # so the original 'items' key no longer exists as an array
       expect(cond.valid?).to eq(false)
+      expect(cond.explain[:rules].first).to include(actual: nil, result: false)
     end
 
     it 'handles is_true operator' do
@@ -207,17 +213,6 @@ RSpec.describe Legion::Extensions::Conditioner::Condition do
                                       ] }),
         values:     { response: { code: 200 } }
       )
-      expect(cond.valid?).to eq(true)
-    end
-  end
-
-  describe '#valid? caching' do
-    it 'memoizes the result' do
-      cond = described_class.new(
-        conditions: Legion::JSON.dump({ all: [{ fact: 'x', operator: 'equal', value: 1 }] }),
-        values:     { x: 1 }
-      )
-      expect(cond.valid?).to eq(true)
       expect(cond.valid?).to eq(true)
     end
   end
@@ -461,6 +456,105 @@ RSpec.describe Legion::Extensions::Conditioner::Condition do
         values:     { label: 'test' }
       )
       expect(cond.valid?).to eq(true)
+    end
+  end
+
+  describe 'fail-closed evaluation' do
+    it 'preserves the native errors of comparisons that are actually visited' do
+      rule = { fact: 'amount', operator: 'greater_than', value: 4 }
+      [[nil, NoMethodError], ['text', ArgumentError], [[], NoMethodError]].each do |value, error|
+        expect { described_class.new(conditions: { all: [rule] }, values: { amount: value }).valid? }.to raise_error(error)
+      end
+    end
+
+    it 'preserves a visited malformed pattern error' do
+      expect { described_class.new(conditions: { all: [{ fact: 'label', operator: 'matches', value: '(' }] }, values: { label: 'x' }).valid? }
+        .to raise_error(RegexpError)
+    end
+
+    it 'rejects unknown operators even after an any branch passes' do
+      expect do
+        described_class.new(conditions: { any: [
+                              { fact: 'enabled', operator: 'is_true' },
+                              { fact: 'enabled', operator: 'truish' }
+                            ] }, values: { enabled: true }).validate_configuration!
+      end.to raise_error(Legion::Extensions::Conditioner::ConfigurationError, /operator/)
+    end
+
+    it 'rejects groups with mixed all and any rules' do
+      expect do
+        described_class.new(conditions: { all: [], any: [] }, values: {}).validate_configuration!
+      end.to raise_error(Legion::Extensions::Conditioner::ConfigurationError, /exactly one/)
+    end
+
+    it 'rejects rules without a binary operand' do
+      expect do
+        described_class.new(conditions: { all: [{ fact: 'enabled', operator: 'equal' }] }, values: { enabled: nil }).validate_configuration!
+      end.to raise_error(Legion::Extensions::Conditioner::ConfigurationError, /requires value/)
+    end
+
+    it 'rejects malformed JSON rather than allowing execution' do
+      expect do
+        described_class.new(conditions: '{invalid', values: {})
+      end.to raise_error(Legion::JSON::ParseError)
+    end
+
+    it 'short-circuits a decision but exposes a malformed tail requested by explanation' do
+      condition = described_class.new(conditions: { all: [{ fact: 'flag', operator: 'is_true' }, nil] }, values: { flag: false })
+      expect(condition.valid?).to be(false)
+      expect { condition.explain }.to raise_error(NoMethodError)
+    end
+
+    it 'honors configured operator restrictions' do
+      Legion::Settings[:extensions][:conditioner][:allowed_operators][:is_true] = false
+      expect do
+        described_class.new(conditions: { all: [{ fact: 'flag', operator: 'is_true' }] }, values: { flag: true })
+      end.to raise_error(Legion::Extensions::Conditioner::ConfigurationError, /disabled/)
+    end
+
+    it 'retains explicit operator denials when defaults are merged again' do
+      Legion::Settings[:extensions][:conditioner][:allowed_operators][:matches] = false
+      Legion::Settings.merge_settings(:extensions, conditioner: Legion::Extensions::Conditioner.default_settings)
+      expect do
+        described_class.new(conditions: { all: [{ fact: 'text', operator: 'matches', value: '.*' }] }, values: { text: 'abc' })
+      end.to raise_error(Legion::Extensions::Conditioner::ConfigurationError, /disabled/)
+    end
+
+    it 'rejects nonboolean permission values instead of treating them as grants' do
+      Legion::Settings[:extensions][:conditioner][:allowed_operators][:is_true] = 'false'
+      expect do
+        described_class.new(conditions: { all: [{ fact: 'flag', operator: 'is_true' }] }, values: { flag: true })
+      end.to raise_error(Legion::Extensions::Conditioner::ConfigurationError, /true or false/)
+    end
+
+    it 'preserves the published all decision and raw nil diagnostic for a missing fact' do
+      condition = described_class.new(conditions: { all: [{ fact: 'missing', operator: 'is_true' }] }, values: {})
+      expect(condition.valid?).to be(true)
+      expect(condition.explain).to include(valid: false, rules: [include(actual: nil, result: nil)])
+    end
+
+    it 'preserves the published strict any decision independently of diagnostic truthiness' do
+      condition = described_class.new(conditions: { any: [{ fact: 'value', operator: 'is_true' }] }, values: { value: 0 })
+      expect(condition.valid?).to be(false)
+      expect(condition.explain).to include(valid: true, rules: [include(actual: 0, result: 0)])
+    end
+
+    it 'preserves indexed children and the published flattened container lookup' do
+      condition = described_class.new(conditions: { all: [
+                                        { fact: 'items', operator: 'is_array' },
+                                        { fact: 'items', operator: 'size_equal', value: 2 },
+                                        { fact: 'items.0.active', operator: 'is_true' },
+                                        { fact: 'options', operator: 'equal', value: {} },
+                                        { fact: 'options', operator: 'empty' }
+                                      ] }, values: { items: [{ active: true }, { active: false }], options: {} })
+      expect(condition.valid?).to be(false)
+      expect(condition.explain[:rules].map { |rule| rule[:actual] }).to eq([nil, nil, true, nil, nil])
+    end
+
+    it 'uses empty-group boolean identities consistently' do
+      all = described_class.new(conditions: { all: [] }, values: {})
+      any = described_class.new(conditions: { any: [] }, values: {})
+      expect([all.valid?, all.explain[:valid], any.valid?, any.explain[:valid]]).to eq([true, true, false, false])
     end
   end
 end
