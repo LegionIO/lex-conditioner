@@ -133,6 +133,20 @@ RSpec.describe Legion::Extensions::Conditioner::Runners::Conditioner do
       end
     end
 
+    it 'accepts a locally run fleet-capable root on a later hop only without dispatch markers' do
+      input = packet
+      root = Legion::Data::Model::Task[10]
+      root.update(payload: Legion::JSON.dump(saved.slice(:entry_binding)))
+      %i[bound_submission_key idempotency_key].each do |field|
+        root.update(field => 'b' * 64)
+        expect(runner.check(**input)).to include(reason: :stage_identity_mismatch)
+        root.update(field => nil)
+      end
+      expect(sends).to be_empty
+      expect(runner.check(**input)).to include(valid: true, status: 'task.queued')
+      expect(sends).to contain_exactly(include(route: input[:runner_routing_key]))
+    end
+
     it 'preserves local root cancellation and rejects incomplete dispatch evidence before evaluating a non-match' do
       input = delivery(options: stage_fixture(local_source: true, results: { outcome: 'rejected' }))
       root = Legion::Data::Model::Task[11]

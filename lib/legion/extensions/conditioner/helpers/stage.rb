@@ -226,9 +226,8 @@ module Legion
           # A completed local root stores its arguments on the Task and only its binding in the payload.
           def local_root?(row:, saved:, **)
             return false unless row[:id] == @root[:id] && saved.keys == [:entry_binding] && row[:function_args] && row[:results]
-            return false if row[:master_id] || row[:relationship_id] || row[:bound_submission_key]
 
-            @graph[:functions].any? { |function| function[:id] == row[:function_id] && function[:remote_invocable] == false }
+            row.values_at(:master_id, :relationship_id, :bound_submission_key, :idempotency_key, :attempt_id, :execution_token).all?(&:nil?)
           end
 
           def eligible?(**)

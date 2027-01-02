@@ -3,7 +3,7 @@
 ## [0.4.11] - 2027-01-01
 
 ### Fixed
-- Allow a completed, registered local source to trigger a bound condition even when its root payload contains only the entry binding. Keep remote invocation and exchange checks on the destination for both immediate and delayed delivery.
+- Allow a registered source that ran locally to trigger a bound condition regardless of its remote eligibility. Accept a binding-only root without dispatch or claim markers. Keep remote invocation and exchange checks on the destination for both immediate and delayed delivery.
 
 ## [0.4.10] - 2027-01-01
 
