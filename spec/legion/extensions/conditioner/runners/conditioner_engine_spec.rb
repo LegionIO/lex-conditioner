@@ -105,6 +105,48 @@ RSpec.describe Legion::Extensions::Conditioner::Runners::Conditioner do
       end
     end
 
+    [[0, nil], [5, '$.results.dispatch']].each do |delay, mapping|
+      it "forwards once from a completed local root after a #{delay}s relationship delay" do
+        input = delivery(options: stage_fixture(local_source: true, delay: delay, mapping: mapping))
+        original = saved
+        parent = Legion::Data::Model::Task[11].values
+        status = mapping ? 'transformer.queued' : 'task.queued'
+        route = mapping ? 'task.subtask.transform' : input[:runner_routing_key]
+        expect(runner.check(**input)).to include(success: true, valid: true, status: status, task_id: 12)
+        expect(runner.check(**input)).to include(duplicate: true, status: status)
+        expect(sends).to contain_exactly(include(route: route, exchange: mapping ? 'task' : 'lex.example',
+                                                 body: include(task_id: 12, master_id: 11, parent_id: 11, args: input[:results])))
+        expect(saved).to include(original.slice(:entry_binding, :relationship_snapshot, :target_revision))
+        expect(Legion::Data::Model::Task[11].values).to eq(parent)
+      end
+    end
+
+    [{ destination: { remote_invocable: false } }, { destination: { exchange: nil }, delay: 5, mapping: '$.results.dispatch' },
+     { source_attributes: { active: false } }, { source_attributes: { tenant_id: 'other' } }].each do |registration|
+      it "rejects an ineligible endpoint with a matching graph revision (#{registration})" do
+        input = delivery(options: stage_fixture(local_source: true, **registration))
+        original = child.values
+        expect(Legion::Extensions::Conditioner::Helpers::StageGraph.snapshot(binding: saved[:entry_binding])).not_to be_nil
+        expect(runner.check(**input)).to include(status: 'task.blocked', reason: :stage_route_unavailable)
+        expect(child.values).to eq(original)
+        expect(sends).to be_empty
+      end
+    end
+
+    it 'preserves local root cancellation and rejects incomplete dispatch evidence before evaluating a non-match' do
+      input = delivery(options: stage_fixture(local_source: true, results: { outcome: 'rejected' }))
+      root = Legion::Data::Model::Task[11]
+      original = root[:payload]
+      root.update(cancelled_at: Time.now)
+      expect(runner.check(**input)).to include(status: 'task.blocked')
+      root.update(cancelled_at: nil, payload: Legion::JSON.dump({ entry_binding: saved[:entry_binding], message_type: 'dynamic' }))
+      expect(runner.check(**input)).to include(status: 'task.blocked')
+      expect(sends).to be_empty
+      root.update(payload: original)
+      expect(runner.check(**input)).to include(status: 'task.skipped', valid: false)
+      expect(sends).to contain_exactly(include(route: 'task.update'))
+    end
+
     it 'stores a skipped outcome before reporting it without publishing a destination' do
       input = delivery(options: stage_fixture(results: { outcome: 'rejected' }))
       outcome = runner.check(**input)

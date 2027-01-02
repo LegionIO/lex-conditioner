@@ -223,15 +223,24 @@ module Legion
               options[:args].eql?(json_load(@original[:function_args]))
           end
 
+          # A completed local root stores its arguments on the Task and only its binding in the payload.
+          def local_root?(row:, saved:, **)
+            return false unless row[:id] == @root[:id] && saved.keys == [:entry_binding] && row[:function_args] && row[:results]
+            return false if row[:master_id] || row[:relationship_id] || row[:bound_submission_key]
+
+            @graph[:functions].any? { |function| function[:id] == row[:function_id] && function[:remote_invocable] == false }
+          end
+
           def eligible?(**)
             now = Time.now
             return false unless [@parent, @root].all? { |row| row[:status] == task_status(name: :completed) }
 
             [@original, @parent, @root].all? do |row|
               saved = stored(task: row)
-              next false if row[:cancelled_at] || !saved[:options].is_a?(Hash)
+              next false if row[:cancelled_at]
+              next false unless saved[:options].is_a?(Hash) || local_root?(row: row, saved: saved)
 
-              [row[:deadline_at], saved[:options][:deadline_at]].compact.all? do |deadline|
+              [row[:deadline_at], saved.dig(:options, :deadline_at)].compact.all? do |deadline|
                 deadline = Time.parse(deadline) if deadline.is_a?(String)
                 deadline.is_a?(Time) && deadline > now
               end

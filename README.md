@@ -153,6 +153,8 @@ A worker receiving a native child loads the Task by ID and compares the delivere
 
 The guard requires the native protocol version. If the packet includes a type or exchange, it must identify the incoming SubTask and its tenant's task exchange, even on redelivery. Incomplete or stale shared Data bindings return `stage_storage_unavailable` before the claim.
 
+Completed roots and triggers must have active registrations in scope for the task tenant. They can be local-only and need no exchange. A local-only root can store just its `entry_binding` in the payload, with arguments and results in the Task columns. The child still needs a complete saved dispatch and a remotely invocable destination with an exchange. These checks apply equally to immediate and delayed deliveries, including those that pass through Transformer.
+
 The guard checks the committed parent result and child index, original arguments, root binding, tenant, cancellation, deadlines, graph revision and registered route. Both the claim from `conditioner.queued` to `task.dispatching` and the final transition use Data's `Task.update_bound` with the original complete graph and immediate parent. This checks what the statement can see. A separate root is also rechecked before preparation. Only the winner evaluates. Delivery headers outside the verified fields cannot supply business facts.
 
 | Observation | Behavior |
