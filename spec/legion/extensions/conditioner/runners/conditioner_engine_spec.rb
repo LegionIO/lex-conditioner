@@ -308,11 +308,14 @@ RSpec.describe Legion::Extensions::Conditioner::Runners::Conditioner do
       expect(sends).to be_empty
     end
 
-    it 'settles a malformed rule instead of overlooking a malformed tail' do
-      input = delivery(options: stage_fixture(conditions: '{"any":[{"fact":"results.outcome","operator":"equal","value":"accepted"},null]}'))
-      expect(runner.check(**input)).to include(status: 'conditioner.failed', success: false)
-      expect(child[:status]).to eq('conditioner.failed')
-      expect(sends).to contain_exactly(include(route: 'task.update'))
+    [nil, { fact: 'results.outcome', operator: 'matches', value: '[' }].each do |invalid|
+      it "settles a malformed clause after a matching prefix (#{invalid.inspect}) without forwarding" do
+        rules = { any: [{ fact: 'results.outcome', operator: 'equal', value: 'accepted' }, invalid] }
+        input = delivery(options: stage_fixture(conditions: Legion::JSON.dump(rules)))
+        expect(runner.check(**input)).to include(status: 'conditioner.failed', success: false)
+        expect(child[:status]).to eq('conditioner.failed')
+        expect(sends).to contain_exactly(include(route: 'task.update'))
+      end
     end
 
     it 'restores a pre-send failure, then blocks a changed edge on retry' do

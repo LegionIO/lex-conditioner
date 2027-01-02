@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.4.10] - 2027-01-01
+
+### Fixed
+- Reject invalid `matches` patterns anywhere in a bound condition before dispatch, including clauses skipped by an earlier match. Preserve standalone and unbound rule traversal.
+
 ## [0.4.9] - 2027-01-01
 
 ### Fixed

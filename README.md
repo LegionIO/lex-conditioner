@@ -68,7 +68,7 @@ Legion::Extensions::Conditioner::Comparator.equal?('status', 200, values) # => t
 
 Rules use `all`/`any` grouping with `fact`/`operator`/`value` entries. Facts use dot notation for nested keys.
 
-For runner calls, use one `all` or `any` array per group. Each rule needs a nonempty string `fact`, a supported enabled `operator`, and a `value` for binary operators only. Runners validate the group and Hash rule configuration before dispatch, including unvisited Hash branches. Bound deliveries also require every clause to be an object.
+For runner calls, use one `all` or `any` array per group. Each rule needs a nonempty string `fact`, a supported enabled `operator`, and a `value` for binary operators only. Runners validate the group and Hash rule configuration before dispatch, including unvisited Hash branches. Bound deliveries require every clause to be an object and every `matches` pattern to compile. An invalid pattern settles the child as `conditioner.failed` even if an earlier `any` clause matches.
 
 Standalone `Condition` traversal and `Client#evaluate` preserve the published 0.3.5 fold even for permissive inputs. An unknown operator returns a nil leaf, which can let an `all` group pass. Mixed top-level groups use the first recognized group for the decision. Inside a rule, `all` takes precedence over `any`. An empty root returns the empty Hash from `validate_test` and raises during full diagnostics. Use `condition.validate_configuration!` to check runner configuration before using a standalone verdict to start work. Explicitly disabled operators remain disabled on every path.
 

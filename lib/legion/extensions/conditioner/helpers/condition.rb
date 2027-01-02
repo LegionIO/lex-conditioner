@@ -152,6 +152,8 @@ module Legion
               validate_configuration!(conditions: rule, require_objects: require_objects)
             else
               condition_validate_rule(rule: rule)
+              # Bound dispatch must reject invalid patterns even in clauses the decision skips.
+              Regexp.new(rule[:value]) if require_objects && rule[:operator] == 'matches' && rule[:value].is_a?(String)
             end
           end
           self
